@@ -1,0 +1,189 @@
+// Serves the built frontend with a stubbed Wails bridge for render testing.
+// The stub returns the real snapshot captured from the running backend, so the
+// pages are verified against genuine values rather than invented fixtures.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func main() {
+	root := os.Args[1]
+	snapshotPath := os.Args[2]
+	port := os.Args[3]
+
+	snapshot, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "read snapshot:", err)
+		os.Exit(1)
+	}
+
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal(snapshot, &values); err != nil {
+		fmt.Fprintln(os.Stderr, "parse snapshot:", err)
+		os.Exit(1)
+	}
+
+	stub := buildStub(values)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/stub.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write([]byte(stub))
+	})
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		path := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(r.URL.Path, "/")))
+		if r.URL.Path == "/" {
+			path = filepath.Join(root, "index.html")
+		}
+
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			http.NotFound(w, r)
+			return
+		}
+
+		if strings.HasSuffix(path, "index.html") {
+			body, err := os.ReadFile(path)
+			if err != nil {
+				http.Error(w, err.Error(), 500)
+				return
+			}
+			// The stub must run before the app module, so it is injected as a
+			// plain script in the head.
+			body = []byte(strings.Replace(string(body), "<head>",
+				"<head>\n    <script src=\"/stub.js\"></script>", 1))
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write(body)
+			return
+		}
+
+		if strings.HasSuffix(path, ".js") {
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		}
+		if strings.HasSuffix(path, ".css") {
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		}
+		http.ServeFile(w, r, path)
+	})
+
+	address := "127.0.0.1:" + port
+	fmt.Println("listening on http://" + address)
+	if err := http.ListenAndServe(address, mux); err != nil {
+		fmt.Fprintln(os.Stderr, "serve:", err)
+		os.Exit(1)
+	}
+}
+
+// buildStub generates a window.go.main.App object whose every method resolves to
+// the matching snapshot value.
+func buildStub(values map[string]json.RawMessage) string {
+	type method struct {
+		name string
+		key  string
+	}
+
+	methods := []method{
+		{"GetOverview", "overview"},
+		{"GetProcesses", "processes"},
+		{"GetHardware", "hardware"},
+		{"GetAppInfo", "appInfo"},
+		{"GetDiagnosis", "diagnosis"},
+		{"GetTimeline", "timeline"},
+		{"GetTimelineStats", "timelineStats"},
+		{"GetAppFingerprints", "fingerprints"},
+		{"GetThermal", "thermal"},
+		{"GetNetworkDetail", "networkDetail"},
+		{"GetBottleneck", "bottleneck"},
+		{"GetLeaks", "leaks"},
+		{"SetLeakTracking", "leaks"},
+		{"SetLeakThreshold", "leaks"},
+		{"GetProfiles", "profiles"},
+		{"ApplyProfile", "profiles"},
+		{"RestoreProfile", "profiles"},
+		{"GetHealth", "health"},
+		{"GetStorageStats", "storageStats"},
+		{"GetSelfUsage", "selfUsage"},
+	}
+
+	var builder strings.Builder
+	builder.WriteString("window.__stubUsed = true;\n")
+	// Lets the render check exercise a theme and a language:
+	// /?theme=light&lang=fa#/overview
+	builder.WriteString("try{var q=new URLSearchParams(location.search);" +
+		"var t=q.get('theme');if(t)localStorage.setItem('droidscope-theme',t);" +
+		"var l=q.get('lang');if(l)localStorage.setItem('droidscope-lang',l);}catch(e){}\n")
+	builder.WriteString("const S = {\n")
+	for _, m := range methods {
+		raw, ok := values[m.key]
+		if !ok {
+			raw = json.RawMessage("null")
+		}
+		fmt.Fprintf(&builder, "  %s: %s,\n", m.name, raw)
+	}
+	builder.WriteString("};\n")
+
+	builder.WriteString(`
+const EMPTY_METRICS = [];
+window.go = { main: { App: {
+`)
+	for _, m := range methods {
+		fmt.Fprintf(&builder,
+			"  %s: (...args) => Promise.resolve(S.%s),\n", m.name, m.name)
+	}
+	builder.WriteString(`
+  GetMetrics: () => Promise.resolve(EMPTY_METRICS),
+  GetTraffic: () => Promise.resolve(EMPTY_METRICS),
+  KillProcess: () => Promise.resolve(''),
+  ClearHistory: () => Promise.resolve(''),
+  DefaultReportPath: () => Promise.resolve('C:\\\\Users\\\\User\\\\Documents\\\\DroidScope Reports\\\\report.pdf'),
+  GenerateReport: () => Promise.resolve({ ok: true, path: 'C:\\\\Users\\\\User\\\\Documents\\\\DroidScope Reports\\\\report.pdf', bytes: 19815, pages: 3, sections: 11, error: '', generated: 0 }),
+  OpenReportFolder: () => Promise.resolve(''),
+} } };
+
+// Reports the values the browser actually resolved, so a styling problem can be
+// measured instead of guessed at.
+setTimeout(function () {
+  try {
+    var root = document.documentElement;
+    var cs = getComputedStyle(root);
+    var h2 = document.querySelector('.panel-heading h2');
+    var h2c = h2 ? getComputedStyle(h2).color : 'none';
+    var probe = document.createElement('div');
+    probe.id = 'dsh-probe';
+    probe.setAttribute('data-theme-attr', root.getAttribute('data-theme') || 'none');
+    probe.setAttribute('data-var-text', cs.getPropertyValue('--text').trim());
+    probe.setAttribute('data-var-muted', cs.getPropertyValue('--muted').trim());
+    probe.setAttribute('data-h2-color', h2c);
+
+    // Walk up from the heading so it is obvious which ancestor sets the colour.
+    var chain = [];
+    var node = h2;
+    var depth = 0;
+    while (node && node !== document.documentElement && depth < 12) {
+      var st = getComputedStyle(node);
+      chain.push((node.tagName || '?') + '.' + (node.className || '').toString().split(' ')[0]
+        + ' color=' + st.color
+        + ' varText=' + st.getPropertyValue('--text').trim());
+      node = node.parentElement;
+      depth++;
+    }
+    probe.setAttribute('data-chain', chain.join(' | '));
+    document.body.appendChild(probe);
+  } catch (e) {
+    var probe = document.createElement('div');
+    probe.id = 'dsh-probe';
+    probe.setAttribute('data-error', String(e));
+    document.body.appendChild(probe);
+  }
+}, 1200);
+`)
+
+	return builder.String()
+}

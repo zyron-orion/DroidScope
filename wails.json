@@ -1,0 +1,22 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "DroidScope",
+  "outputfilename": "DroidScope",
+  "frontend:dir": ".",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "wailsjsdir": "src",
+  "author": {
+    "name": "DroidScope",
+    "email": ""
+  },
+  "info": {
+    "companyName": "DroidScope",
+    "productName": "DroidScope",
+    "productVersion": "0.2.0",
+    "copyright": "Copyright 2026 DroidScope",
+    "comments": "Windows system monitor and analyzer"
+  }
+}

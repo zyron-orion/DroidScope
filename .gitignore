@@ -1,0 +1,42 @@
+# ─── Build output ──────────────────────────────────────────────────────────
+# The executable is a release artifact, not source.
+build/bin/
+
+# The frontend bundle is produced by `wails build` (which runs `npm run build`)
+# and embedded into the executable by main.go. Both tools empty this folder
+# before writing, so nothing here can be held in version control.
+dist/
+
+# Wails writes this while installing frontend dependencies.
+package.json.md5
+
+# ─── Generated bindings ────────────────────────────────────────────────────
+# Wails regenerates these on every build. The frontend talks to the backend
+# through the hand-written bridge in src/services/backend.ts instead.
+src/wailsjs/
+
+# ─── Dependencies ──────────────────────────────────────────────────────────
+node_modules/
+
+# ─── Local state ───────────────────────────────────────────────────────────
+# DroidScope writes its database to %APPDATA%, but a development run pointed at
+# a local path leaves these behind.
+*.db
+*.db-shm
+*.db-wal
+.tmp/
+*.log
+
+# ─── Editors and operating systems ─────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ─── Release artifacts ─────────────────────────────────────────────────────
+# Built packages are attached to a GitHub release, not committed.
+release/
+installer/Output/

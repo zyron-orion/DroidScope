@@ -1,0 +1,317 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"droidscope/internal/monitor"
+	"droidscope/internal/report"
+	"droidscope/internal/store"
+	"droidscope/internal/types"
+)
+
+// App is the only type bound to the frontend. Every method returns a complete,
+// already-typed value so the UI never has to assemble a reading from parts.
+type App struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	sampler *monitor.Sampler
+
+	store     *store.Store
+	storeErr  string
+	startOnce sync.Once
+
+	reportMu   sync.Mutex
+	lastReport types.ReportResult
+}
+
+func NewApp(version string, build string, elevated bool) *App {
+	return &App{
+		sampler: monitor.NewSampler(version, build, elevated),
+	}
+}
+
+// startup runs before the window is shown. Priming every collector takes about
+// two seconds because WMI has to open a connection and a few classes are slow on
+// first use, so the sampler starts on its own goroutine: the window paints
+// immediately and the first snapshot arrives a moment later.
+//
+// The database opens on the same goroutine for the same reason. If it fails the
+// app keeps running with in-memory history and reports the reason, because a
+// missing database must not stop live monitoring.
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+
+	samplerCtx, cancel := context.WithCancel(ctx)
+	a.cancel = cancel
+
+	a.startOnce.Do(func() {
+		go func() {
+			if st, err := store.Open(); err != nil {
+				a.storeErr = fmt.Sprintf("History storage is unavailable: %v", err)
+			} else {
+				a.store = st
+				a.sampler.AttachStore(st)
+			}
+			a.sampler.Start(samplerCtx)
+		}()
+	})
+}
+
+func (a *App) shutdown(ctx context.Context) {
+	if a.cancel != nil {
+		a.cancel()
+	}
+
+	// The sampler closes the database after its writer drains, so it must go
+	// first.
+	a.sampler.Close()
+}
+
+// ─── Live data ─────────────────────────────────────────────────────────────
+
+// GetOverview returns every live reading in one call. The UI polls this on a
+// single timer instead of calling one method per panel, which keeps the number
+// of cross-boundary calls constant no matter how many pages are open.
+func (a *App) GetOverview() types.Overview {
+	return a.sampler.Overview()
+}
+
+// GetProcesses returns the full process table.
+func (a *App) GetProcesses() []types.ProcessInfo {
+	return a.sampler.Processes()
+}
+
+// GetMetrics returns the in-memory load history for a chart range.
+func (a *App) GetMetrics(rangeID string, core int) []types.MetricPoint {
+	return a.sampler.Metrics(rangeID, core)
+}
+
+// GetTraffic returns the in-memory network history for a chart range.
+func (a *App) GetTraffic(rangeID string) []types.NetworkPoint {
+	return a.sampler.Traffic(rangeID)
+}
+
+// GetHardware returns the cached specification sheet.
+func (a *App) GetHardware() types.HardwareInfo {
+	return a.sampler.Hardware()
+}
+
+// KillProcess terminates a process by PID. The returned string is empty on
+// success and holds a display-ready message on failure.
+func (a *App) KillProcess(pid int32) string {
+	if pid <= 0 {
+		return "Invalid process identifier."
+	}
+
+	if err := a.sampler.KillProcess(pid); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// GetAppInfo describes the running build for the About page.
+func (a *App) GetAppInfo() types.AppInfo {
+	return a.sampler.App()
+}
+
+// ─── 1. System Detective ───────────────────────────────────────────────────
+
+// GetDiagnosis runs the rule engine over the current sample.
+func (a *App) GetDiagnosis() types.Diagnosis {
+	return a.sampler.Diagnosis()
+}
+
+// ─── 2. Performance Timeline ───────────────────────────────────────────────
+
+// GetTimeline returns stored history for a range such as "1h" or "30d".
+func (a *App) GetTimeline(rangeID string) []types.TimelinePoint {
+	return a.sampler.Timeline(rangeID)
+}
+
+// GetTimelineStats describes what history is stored and where.
+func (a *App) GetTimelineStats() types.TimelineStats {
+	return a.sampler.TimelineStats()
+}
+
+// ClearHistory deletes every stored sample and profile.
+func (a *App) ClearHistory() string {
+	if err := a.sampler.PurgeHistory(); err != nil {
+		return err.Error()
+	}
+	return ""
+}
+
+// ─── 3. App Behavior Fingerprint ───────────────────────────────────────────
+
+// GetAppFingerprints returns the per-application resource profiles.
+func (a *App) GetAppFingerprints() types.AppFingerprintPayload {
+	return a.sampler.Fingerprints()
+}
+
+// ─── 4. Thermal Intelligence ───────────────────────────────────────────────
+
+// GetThermal returns the thermal state and the probe log.
+func (a *App) GetThermal() types.ThermalState {
+	return a.sampler.Thermal()
+}
+
+// ─── 5. Network Detective ──────────────────────────────────────────────────
+
+// GetNetworkDetail returns per-process attribution and the socket table.
+func (a *App) GetNetworkDetail() types.NetworkDetectivePayload {
+	return a.sampler.NetworkDetail()
+}
+
+// ─── 6. Bottleneck Detector ────────────────────────────────────────────────
+
+// GetBottleneck returns the current bottleneck verdict.
+func (a *App) GetBottleneck() types.BottleneckVerdict {
+	return a.sampler.Bottleneck()
+}
+
+// ─── 7. Resource Leak Watcher ──────────────────────────────────────────────
+
+// GetLeaks returns the leak analysis.
+func (a *App) GetLeaks() types.LeakReport {
+	return a.sampler.Leaks()
+}
+
+// SetLeakTracking turns leak tracking on or off.
+func (a *App) SetLeakTracking(enabled bool) types.LeakReport {
+	return a.sampler.SetLeakTracking(enabled)
+}
+
+// SetLeakThreshold sets the alert threshold in megabytes.
+func (a *App) SetLeakThreshold(mb float64) types.LeakReport {
+	return a.sampler.SetLeakThreshold(mb)
+}
+
+// ─── 8. Smart Performance Profiles ─────────────────────────────────────────
+
+// GetProfiles returns the available profiles and the current power plan.
+func (a *App) GetProfiles() types.ProfilePayload {
+	return a.sampler.Profiles()
+}
+
+// ApplyProfile switches Windows to the profile's power plan.
+func (a *App) ApplyProfile(id string) types.ProfilePayload {
+	return a.sampler.ApplyProfile(id)
+}
+
+// RestoreProfile returns to the plan recorded before any change.
+func (a *App) RestoreProfile() types.ProfilePayload {
+	return a.sampler.RestoreProfile()
+}
+
+// ─── 9. System Health Score ────────────────────────────────────────────────
+
+// GetHealth returns the scored health report.
+func (a *App) GetHealth() types.HealthReport {
+	return a.sampler.Health()
+}
+
+// ─── 10. Diagnostic Report ─────────────────────────────────────────────────
+
+// GenerateReport writes a PDF report. An empty path uses the default location
+// under Documents.
+func (a *App) GenerateReport(options types.ReportOptions, path string) types.ReportResult {
+	a.reportMu.Lock()
+	defer a.reportMu.Unlock()
+
+	if path == "" {
+		defaultPath, err := report.DefaultPath()
+		if err != nil {
+			return types.ReportResult{Error: err.Error()}
+		}
+		path = defaultPath
+	}
+
+	data := report.Data{
+		Generated:  time.Now(),
+		App:        a.sampler.App(),
+		Overview:   a.sampler.Overview(),
+		Hardware:   a.sampler.Hardware(),
+		Processes:  a.sampler.Processes(),
+		Diagnosis:  a.sampler.Diagnosis(),
+		Bottleneck: a.sampler.Bottleneck(),
+		Health:     a.sampler.Health(),
+		Thermal:    a.sampler.Thermal(),
+		Network:    a.sampler.NetworkDetail(),
+		Apps:       a.sampler.Fingerprints().Apps,
+		Timeline:   a.sampler.Timeline("24h"),
+		Leaks:      a.sampler.Leaks(),
+	}
+
+	stats := a.sampler.StorageStats()
+	data.StorePath = stats.Path
+	data.StoreSize = stats.SizeBytes
+	data.SampleCount = stats.SampleCount
+
+	result, err := report.Generate(data, report.Options{
+		IncludeTimeline: options.IncludeTimeline,
+		IncludeApps:     options.IncludeApps,
+		IncludeThermal:  options.IncludeThermal,
+		IncludeNetwork:  options.IncludeNetwork,
+		IncludeHealth:   options.IncludeHealth,
+		IncludeProcs:    options.IncludeProcs,
+	}, path)
+
+	if err != nil {
+		return types.ReportResult{Error: err.Error()}
+	}
+	a.lastReport = result
+	return result
+}
+
+// DefaultReportPath returns where a report would be written, so the UI can show
+// the destination before generating.
+func (a *App) DefaultReportPath() string {
+	path, err := report.DefaultPath()
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// OpenReportFolder reveals the report in Explorer. Uses the shell so it works
+// without any extra dependency.
+func (a *App) OpenReportFolder() string {
+	a.reportMu.Lock()
+	path := a.lastReport.Path
+	a.reportMu.Unlock()
+
+	if path == "" {
+		defaultPath, err := report.DefaultPath()
+		if err != nil {
+			return err.Error()
+		}
+		path = defaultPath
+	}
+
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err.Error()
+	}
+	return openInExplorer(dir)
+}
+
+// ─── Diagnostics about DroidScope itself ───────────────────────────────────
+
+// GetSelfUsage reports DroidScope's own CPU, memory and handle count.
+func (a *App) GetSelfUsage() types.SelfUsage {
+	return a.sampler.SelfUsage()
+}
+
+// GetStorageStats returns database statistics.
+func (a *App) GetStorageStats() store.Stats {
+	stats := a.sampler.StorageStats()
+	if stats.Path == "" && a.storeErr != "" {
+		stats.LastError = a.storeErr
+	}
+	return stats
+}

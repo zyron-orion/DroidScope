@@ -1,0 +1,78 @@
+name: Release
+
+# Builds the executable and the installer on a version tag and attaches both to
+# a GitHub release. Create the tag with:
+#   git tag v0.2.0
+#   git push origin v0.2.0
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install Wails
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+          "$(go env GOPATH)\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Build the application
+        run: wails build -clean -ldflags "-X main.build=${{ github.ref_name }}"
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          & $iscc "installer\DroidScope.iss"
+          if (-not (Test-Path "installer\Output")) { throw "no installer produced" }
+
+      - name: Collect artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          Copy-Item build\bin\DroidScope.exe artifacts\DroidScope.exe
+          Copy-Item installer\Output\*.exe artifacts\
+          Get-ChildItem artifacts | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: droidscope-windows
+          path: artifacts/*
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+          body: |
+            DroidScope ${{ github.ref_name }} for Windows 10 and 11 (64-bit).
+
+            The standalone `DroidScope.exe` needs no installer and no administrator
+            rights. The `Setup.exe` installs per user and adds Start Menu shortcuts.
+
+            WebView2 is required and ships with Windows 11 and current Windows 10.

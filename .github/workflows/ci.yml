@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend (Go)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # main.go embeds dist/, and dist/ is not tracked because both Vite and
+      # Wails empty the folder when they build. Create it so Go can compile.
+      - name: Create the embed directory
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify formatting
+        shell: pwsh
+        run: |
+          $unformatted = gofmt -l . | Where-Object { $_ -ne '' }
+          if ($unformatted) {
+            Write-Host "These files are not gofmt-clean:"
+            $unformatted | ForEach-Object { Write-Host "  $_" }
+            exit 1
+          }
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      # -short skips the tests that start the real sampler and read live
+      # hardware counters, which a shared runner cannot provide reliably.
+      - name: Test
+        run: go test -short -race ./...
+
+  frontend:
+    name: Frontend (TypeScript)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck and build
+        run: npm run build
