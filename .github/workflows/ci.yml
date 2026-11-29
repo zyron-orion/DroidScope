@@ -17,10 +17,15 @@ jobs:
       - uses: actions/checkout@v4
 
       # main.go embeds dist/, and dist/ is not tracked because both Vite and
-      # Wails empty the folder when they build. Create it so Go can compile.
+      # Wails empty the folder when they build. The embed directive needs at
+      # least one file to match — an empty directory fails with
+      # "cannot embed directory dist: contains no embeddable files" — so a
+      # placeholder is written here.
       - name: Create the embed directory
         shell: pwsh
-        run: New-Item -ItemType Directory -Force -Path dist | Out-Null
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType File -Force -Path dist/.gitkeep | Out-Null
 
       - uses: actions/setup-go@v5
         with:

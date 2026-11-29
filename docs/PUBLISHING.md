@@ -36,11 +36,12 @@ icons and manifests, not build output. `build/bin/` is the output and is ignored
 | `package.json.md5` | written by Wails while installing frontend dependencies |
 | `*.db`, `*.db-wal`, `*.db-shm` | local database files |
 
-Because `main.go` embeds `dist/`, that folder has to exist before Go compiles.
-`wails build` always creates it, and the CI workflow creates it explicitly before
-running `go build` or `go test`. A plain `go build ./...` on a fresh clone fails
-until the frontend has been built once — run `npm install && npm run build`, or
-just use `wails build`.
+Because `main.go` embeds `dist/`, that folder has to exist **and contain at
+least one file** before Go compiles: an empty directory fails with
+`pattern all:dist: cannot embed directory dist: contains no embeddable files`.
+`wails build` always creates it; the CI workflow writes `dist/.gitkeep` first.
+A plain `go build ./...` on a fresh clone fails until the frontend has been built
+once — run `npm install && npm run build`, or just use `wails build`.
 
 ## 4. Enable the workflows
 
