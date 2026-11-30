@@ -1,5 +1,3 @@
-<p align="center"><img src="docs/logo.png" width="140" alt="DroidScope logo"></p>
-
 # DroidScope
 
 [![CI](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml)
@@ -27,20 +25,39 @@ React. Everything runs locally.
 
 ## Screenshots
 
-Every screenshot below is a frame from the real application reading this
-machine's counters — no mock data, no retouching.
+Real frames from the running application reading this machine — no mock data,
+no retouching. The interface is English here; every screen is also available in
+Persian, right to left.
 
-| Dashboard | System Detective |
-| --- | --- |
-| ![Dashboard](docs/screenshots/en-dashboard.png) | ![System Detective](docs/screenshots/en-detective.png) |
+**Dashboard** — health score, live load and the current limiting factor.
 
-| Storage Analyzer | Driver intelligence |
-| --- | --- |
-| ![Storage Analyzer](docs/screenshots/en-analyzer.png) | ![Drivers](docs/screenshots/en-drivers.png) |
+![Dashboard](docs/screenshots/en-dashboard.png)
 
-| Network Detective | Automation rules |
-| --- | --- |
-| ![Network](docs/screenshots/en-network.png) | ![Automation](docs/screenshots/en-automation.png) |
+**System Detective** — each finding carries the measurements behind it.
+
+![System Detective](docs/screenshots/en-detective.png)
+
+**Storage Analyzer** — a real folder scan: treemap, largest files and suggestions
+DroidScope never acts on by itself.
+
+![Storage Analyzer](docs/screenshots/en-analyzer.png)
+
+**Driver intelligence** — the device tree with versions and signature state.
+
+![Driver intelligence](docs/screenshots/en-drivers.png)
+
+**Network Detective** — which process owns which socket, with the estimate
+labelled as an estimate.
+
+![Network Detective](docs/screenshots/en-network.png)
+
+**Automation rules** — thresholds with duration and cooldown, evaluated every
+second, alerts in-app.
+
+![Automation rules](docs/screenshots/en-automation.png)
+
+Also available: [Health breakdown](docs/screenshots/en-health.png) ·
+[Application profiles](docs/screenshots/en-profiles.png).
 
 ## Quick start
 

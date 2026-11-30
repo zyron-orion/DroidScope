@@ -1,7 +1,5 @@
 <div dir="rtl" align="right">
 
-<p align="center"><img src="docs/logo.png" width="130" alt="لوگوی DroidScope"></p>
-
 # DroidScope
 
 [![CI](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml)
