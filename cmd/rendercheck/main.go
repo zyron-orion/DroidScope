@@ -177,6 +177,29 @@ setTimeout(function () {
     probe.setAttribute('data-h2-color', h2c);
     probe.setAttribute('data-lang', window.__stubLang());
 
+    // Persian sentences are longer than their English originals, so the layout
+    // is measured rather than eyeballed: a page must not scroll sideways, and no
+    // element may stick out past the viewport.
+    var root = document.documentElement;
+    probe.setAttribute('data-overflow-x', String(root.scrollWidth - root.clientWidth));
+    var wide = 0;
+    var widest = 0;
+    var firstWide = '';
+    document.querySelectorAll('body *').forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      if (r.width > 0 && (r.right > root.clientWidth + 1 || r.left < -1)) {
+        wide++;
+        if (r.width > widest) widest = Math.round(r.width);
+        if (!firstWide) {
+          firstWide = (el.tagName || '?') + '.' + String(el.className || '').split(' ')[0]
+            + ' right=' + Math.round(r.right) + ' left=' + Math.round(r.left);
+        }
+      }
+    });
+    probe.setAttribute('data-wide-elements', String(wide));
+    probe.setAttribute('data-widest', String(widest));
+    probe.setAttribute('data-wide-first', firstWide);
+
     // Walk up from the heading so it is obvious which ancestor sets the colour.
     var chain = [];
     var node = h2;
