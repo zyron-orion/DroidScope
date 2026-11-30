@@ -61,6 +61,40 @@ func TestPersianUsesLatinDigits(t *testing.T) {
 	}
 }
 
+// A key that exists only in the Persian catalog would be invisible to English
+// and to the coverage test, so both catalogs must have the same key set.
+func TestPersianHasNoOrphanKeys(t *testing.T) {
+	var orphans []string
+	for key := range persian {
+		if _, ok := english[key]; !ok {
+			orphans = append(orphans, key)
+		}
+	}
+	if len(orphans) > 0 {
+		t.Fatalf("%d Persian message(s) have no English source: %v", len(orphans), orphans)
+	}
+}
+
+// Formatting every message with a value for each of its placeholders must leave
+// no braces behind. A typo in a template would otherwise print "{pct" on screen.
+func TestEveryMessageRendersCompletely(t *testing.T) {
+	for key, text := range english {
+		params := P{}
+		for _, name := range placeholders(text) {
+			params[name] = "1"
+		}
+		for _, lang := range []Lang{EN, FA} {
+			rendered := T(lang, key, params)
+			if rendered == "" {
+				t.Errorf("%s (%s) rendered empty", key, lang)
+			}
+			if strings.ContainsAny(rendered, "{}") {
+				t.Errorf("%s (%s) left a placeholder unresolved: %q", key, lang, rendered)
+			}
+		}
+	}
+}
+
 func TestUnknownKeyFallsBackToItself(t *testing.T) {
 	if got := T(FA, "no.such.key", nil); got != "no.such.key" {
 		t.Fatalf("expected the key back, got %q", got)
