@@ -6,6 +6,7 @@ import { NetworkChart, PerformanceChart } from '../components/Charts'
 import { EmptyState, Panel, StatCard } from '../components/ui'
 import { useSeries } from '../hooks/useSeries'
 import { useI18n } from '../i18n'
+import logo from '../assets/logo.png'
 import { capacityParts, driveUsage, formatBytes, formatGB, formatMHz, formatPercent, formatRate, trendPoints, trendRate } from '../services/format'
 
 const ranges: TimeRange[] = ['1m', '5m', '15m', '1h', '6h', '24h']
@@ -279,7 +280,7 @@ export function AboutPage({ onNavigate, appInfo, dataSource }: { onNavigate: Nav
   const { t } = useI18n()
   const version = appInfo?.version ?? '0.2.0'
   return <div className="page-stack about-layout">
-    <section className="about-hero"><div className="about-logo"><Activity size={34} /></div><span className="eyebrow">{t('pages.about.tagline')}</span><h2>{t('pages.about.heroLine1')}<br /><em>{t('pages.about.heroLine2')}</em></h2><p>{t('pages.about.heroDetail')}</p><span className="version-pill">{t('pages.about.desktop')} <i /> v{version}</span><div className="hero-glow" /></section>
+    <section className="about-hero"><div className="about-logo"><img src={logo} alt="DroidScope" /></div><span className="eyebrow">{t('pages.about.tagline')}</span><h2>{t('pages.about.heroLine1')}<br /><em>{t('pages.about.heroLine2')}</em></h2><p>{t('pages.about.heroDetail')}</p><span className="version-pill">{t('pages.about.desktop')} <i /> v{version}</span><div className="hero-glow" /></section>
     <div className="about-side">
       <Panel title={t('pages.about.builtForClarity')} subtitle={t('pages.about.builtForClaritySubtitle')}><div className="feature-list"><div><span className="feature-icon blue"><CircleGauge size={17} /></span><div><strong>{t('pages.about.featureMonitoring')}</strong><p>{t('pages.about.featureMonitoringDetail')}</p></div></div><div><span className="feature-icon purple"><Network size={17} /></span><div><strong>{t('pages.about.featureWorkspace')}</strong><p>{t('pages.about.featureWorkspaceDetail')}</p></div></div><div><span className="feature-icon green"><ShieldCheck size={17} /></span><div><strong>{t('pages.about.featureTransparent')}</strong><p>{t('pages.about.featureTransparentDetail')}</p></div></div></div></Panel>
       <Panel title={t('pages.about.build')} subtitle={t('pages.about.buildSubtitle')}><InfoList rows={[[t('pages.common.version'), `${version}${appInfo?.build ? ` · ${appInfo.build}` : ''}`], [t('pages.about.interface'), "React · TypeScript"], [t('pages.common.runtime'), appInfo?.runtime ?? 'Go + Wails'], [t('pages.common.dataSource'), dataSource], [t('pages.common.elevation'), appInfo ? (appInfo.elevated ? t('pages.common.administrator') : t('pages.common.standardUser')) : '—']]} /><button className="about-link" onClick={() => onNavigate('settings')}>{t('pages.about.explorePreferences')} <ArrowRight size={14} /></button></Panel>

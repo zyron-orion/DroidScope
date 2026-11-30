@@ -1,5 +1,7 @@
 <div dir="rtl" align="right">
 
+<p align="center"><img src="docs/logo.png" width="130" alt="لوگوی DroidScope"></p>
+
 # DroidScope
 
 [![CI](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml)
@@ -22,6 +24,12 @@
 - گزارش PDF تک‌کلیکی، کاملاً آفلاین
 - **دوزبانه: انگلیسی و فارسی** (راست‌به‌چپ، با فونت وزیرمتن)
 
+## تصاویر برنامه
+
+همهٔ تصاویر از خود برنامهٔ در حال اجرا روی همین دستگاه گرفته شده‌اند (رابط انگلیسی)؛ هیچ داده‌ای ساختگی نیست. گالری کامل در [README انگلیسی](README.md#screenshots) است.
+
+![نمای کلی](docs/screenshots/en-dashboard.png)
+
 ---
 
 ## دریافت و نصب
@@ -30,8 +38,8 @@
 
 | بسته | کاربرد |
 |------|---------|
-| `DroidScope-0.4.0-Windows10-11-x64-Portable.exe` | بدون نصب. فقط اجرا کنید |
-| `DroidScope-0.4.0-Windows10-11-x64-Setup.exe` | نصب‌کننده برای هر کاربر، بدون نیاز به دسترسی مدیر |
+| `DroidScope-0.4.1-Windows10-11-x64-Portable.exe` | بدون نصب. فقط اجرا کنید |
+| `DroidScope-0.4.1-Windows10-11-x64-Setup.exe` | نصب‌کننده برای هر کاربر، بدون نیاز به دسترسی مدیر |
 
 **نسخه‌های پشتیبانی‌شده:** ویندوز ۱۰ (نسخهٔ 1809 و بالاتر) و ویندوز ۱۱، هر دو ۶۴ بیتی. یک بستهٔ واحد هر دو نسخه را پوشش می‌دهد؛ ویندوز برخلاف اندروید در هر نسخه فایل اجرایی جداگانه نمی‌خواهد.
 

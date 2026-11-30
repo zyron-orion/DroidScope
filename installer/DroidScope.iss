@@ -6,14 +6,14 @@
 ; Then compile this script with Inno Setup 6:
 ;   iscc.exe installer\DroidScope.iss
 ;
-; The result is installer\Output\DroidScope-0.4.0-Windows10-11-x64-Setup.exe.
+; The result is installer\Output\DroidScope-0.4.1-Windows10-11-x64-Setup.exe.
 ;
 ; PrivilegesRequired=lowest installs per user, so no administrator prompt
 ; appears at any point. DroidScope needs no elevation to monitor, and the
 ; performance profiles use power plans, which standard users can change.
 
 #define AppName "DroidScope"
-#define AppVersion "0.4.0"
+#define AppVersion "0.4.1"
 #define AppPublisher "DroidScope"
 #define AppExe "DroidScope.exe"
 

@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" width="140" alt="DroidScope logo"></p>
+
 # DroidScope
 
 [![CI](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml)
@@ -21,7 +23,24 @@ React. Everything runs locally.
 - History stored in SQLite on your own disk
 - Rule-based diagnosis you can inspect: every finding shows its evidence
 - One-click PDF report, generated offline
-- Single 16 MB executable, no installer and no administrator rights required
+- Single executable (~20 MB), no installer and no administrator rights required
+
+## Screenshots
+
+Every screenshot below is a frame from the real application reading this
+machine's counters — no mock data, no retouching.
+
+| Dashboard | System Detective |
+| --- | --- |
+| ![Dashboard](docs/screenshots/en-dashboard.png) | ![System Detective](docs/screenshots/en-detective.png) |
+
+| Storage Analyzer | Driver intelligence |
+| --- | --- |
+| ![Storage Analyzer](docs/screenshots/en-analyzer.png) | ![Drivers](docs/screenshots/en-drivers.png) |
+
+| Network Detective | Automation rules |
+| --- | --- |
+| ![Network](docs/screenshots/en-network.png) | ![Automation](docs/screenshots/en-automation.png) |
 
 ## Quick start
 
@@ -184,7 +203,7 @@ wails build
 iscc installer\DroidScope.iss
 ```
 
-That writes `installer\Output\DroidScope-0.4.0-Setup.exe`. The script checks for the
+That writes `installer\Output\DroidScope-0.4.1-Setup.exe`. The script checks for the
 WebView2 runtime and warns rather than blocking, creates Start Menu and optional
 desktop shortcuts, launches the app afterwards, and removes the database on
 uninstall.

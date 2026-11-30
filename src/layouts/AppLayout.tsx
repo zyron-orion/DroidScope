@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Activity, Bell, BellRing, ChevronDown, FileText, House, Info, Layers, Menu, Monitor, Moon, Network, PieChart, Power, Radar, Search, Settings, Sun, Thermometer, Timer, X, Zap } from 'lucide-react'
+import { Bell, BellRing, ChevronDown, FileText, House, Info, Layers, Menu, Moon, Network, PieChart, Power, Radar, Search, Settings, Sun, Thermometer, Timer, X, Zap } from 'lucide-react'
 import type { PageId, TabId, Theme } from '../types'
 import { formatUptime } from '../services/format'
 import { defaultTab, pageTabs } from '../pages/Workspace'
 import { useI18n } from '../i18n'
+import logo from '../assets/logo.png'
 import type { MessageKey } from '../i18n'
 
 /** Titles and descriptions live in the dictionary; this keeps the ids that the
@@ -97,7 +98,7 @@ export default function AppLayout({ page, tab, setPage, theme, setTheme, childre
   return <div className="app-shell">
     {mobileOpen && <button className="mobile-scrim" aria-label={t('nav.overview')} onClick={() => setMobileOpen(false)} />}
     <aside className={`sidebar ${mobileOpen ? 'sidebar-open' : ''}`}>
-      <div className="brand"><div className="brand-mark"><Monitor size={29} strokeWidth={2.2} /><Activity className="brand-pulse" size={17} strokeWidth={2.6} /></div><div className="brand-copy"><strong>DroidScope</strong><span>{t('app.tagline')}</span></div><button className="icon-button close-sidebar" onClick={() => setMobileOpen(false)} aria-label={t('nav.about')}><X size={18} /></button></div>
+      <div className="brand"><div className="brand-mark"><img className="brand-logo" src={logo} alt="" /></div><div className="brand-copy"><strong>DroidScope</strong><span>{t('app.tagline')}</span></div><button className="icon-button close-sidebar" onClick={() => setMobileOpen(false)} aria-label={t('nav.about')}><X size={18} /></button></div>
       <div className="sidebar-rule"><span /></div>
       <nav className="side-nav side-nav-scroll" aria-label={t('nav.group.system')}>{navGroups.map((group) => <div key={group.labelKey}><div className="nav-group-label">{t(group.labelKey)}</div>{group.items.map(({ id, labelKey, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={`nav-item ${page === id ? 'active' : ''}`} aria-current={page === id ? 'page' : undefined}><Icon size={18} strokeWidth={2} fill={id === 'overview' && page === id ? 'currentColor' : 'none'} className={`nav-icon nav-icon-${id}`} /><span>{t(labelKey)}</span>{page === id && <span className="nav-active-mark" />}</button>)}</div>)}</nav>
       <div className="sidebar-footer">
