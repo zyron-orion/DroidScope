@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import { pagesEn, pagesFa } from './pages'
 import { advancedEn, advancedFa } from './advanced'
+import { toolsEn, toolsFa } from './tools'
 
 export type Lang = 'en' | 'fa'
 
@@ -340,8 +341,8 @@ const coreFa: Record<string, string> = {
 
 /** Page-owned dictionaries are merged over the core ones, so a page can add its
  *  own keys without every translation living in one file. */
-const en: Record<string, string> = { ...coreEn, ...pagesEn, ...advancedEn }
-const fa: Record<string, string> = { ...coreFa, ...pagesFa, ...advancedFa }
+const en: Record<string, string> = { ...coreEn, ...pagesEn, ...advancedEn, ...toolsEn }
+const fa: Record<string, string> = { ...coreFa, ...pagesFa, ...advancedFa, ...toolsFa }
 
 const dictionaries: Record<Lang, Record<string, string>> = { en, fa }
 

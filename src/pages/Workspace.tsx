@@ -12,6 +12,7 @@ import { formatBytes } from '../services/format'
 import { AboutPage, CpuPage, Dashboard, HardwarePage, InfoList, MemoryPage, NetworkPage, ProcessPage, SettingsPage, StoragePage } from './Pages'
 import type { PageData } from './Pages'
 import { AppsPage, BottleneckPage, DetectivePage, HealthPage, LeaksPage, NetworkDetectivePage, ProfilesPage, ReportPage, ThermalPage, TimelinePage } from './Advanced'
+import { AutomationPage, DriversPanel, StorageAnalyzerPage } from './Tools'
 
 /** Navigate to a page, optionally opening one of its tabs. The tab is part of
  *  the route so a link can point at a specific view. */
@@ -187,6 +188,7 @@ const appTabs: TabSpec[] = [
 const thermalTabs: TabSpec[] = [
   { id: 'thermal', labelKey: 'tab.thermal' },
   { id: 'hardware', labelKey: 'tab.hardware' },
+  { id: 'drivers', labelKey: 'tab.drivers' },
 ]
 
 const networkTabs: TabSpec[] = [
@@ -255,7 +257,7 @@ export function WorkspacePage(props: WorkspaceProps) {
 
     case 'thermal':
       return <TabbedPage tabs={thermalTabs} active={tab} onSelect={onSelectTab}>
-        {(tab === 'hardware') ? <HardwarePage data={data} /> : <ThermalPage />}
+        {tab === 'hardware' ? <HardwarePage data={data} /> : tab === 'drivers' ? <DriversPanel /> : <ThermalPage />}
       </TabbedPage>
 
     case 'network':
@@ -270,6 +272,12 @@ export function WorkspacePage(props: WorkspaceProps) {
       return <TabbedPage tabs={diagnosticsTabs} active={tab} onSelect={onSelectTab}>
         {(tab === 'system') ? <SystemInformationPanel data={data} appInfo={appInfo} /> : <ReportPage />}
       </TabbedPage>
+
+    case 'analyzer':
+      return <StorageAnalyzerPage data={data} />
+
+    case 'automation':
+      return <AutomationPage />
 
     case 'settings':
       return <SettingsPage theme={theme} setTheme={setTheme} onReload={onRefresh} appInfo={appInfo} dataSource={dataSource} />

@@ -114,6 +114,12 @@ func buildStub(values map[string]map[string]json.RawMessage) string {
 		{"GetHealth", "health"},
 		{"GetStorageStats", "storageStats"},
 		{"GetSelfUsage", "selfUsage"},
+		{"ScanDisk", "diskScan"},
+		{"GetDrivers", "drivers"},
+		{"GetAutomation", "automation"},
+		{"SaveAutomationRule", "automation"},
+		{"DeleteAutomationRule", "automation"},
+		{"ClearAutomationAlerts", "automation"},
 	}
 
 	var builder strings.Builder
@@ -123,6 +129,33 @@ func buildStub(values map[string]map[string]json.RawMessage) string {
 	builder.WriteString("try{var q=new URLSearchParams(location.search);" +
 		"var t=q.get('theme');if(t)localStorage.setItem('droidscope-theme',t);" +
 		"var l=q.get('lang');if(l)localStorage.setItem('droidscope-lang',l);}catch(e){}\n")
+
+	// ?autoscan=1&root=<path> drives the on-demand disk analyser: it fills the
+	// root field the way a user would and presses Analyze once the page has
+	// rendered. Only the harness needs this; the app itself stays click-driven.
+	builder.WriteString(`
+try {
+  var qs = new URLSearchParams(location.search);
+  if (qs.get('autoscan')) {
+    setTimeout(function () {
+      try {
+        var input = document.querySelector('input.tool-input');
+        var root = qs.get('root');
+        if (input && root) {
+          var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+          setter.call(input, root);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        setTimeout(function () {
+          var button = document.querySelector('.tool-scan-button');
+          if (button) button.click();
+        }, 300);
+      } catch (e) {}
+    }, 1800);
+  }
+} catch (e) {}
+`)
+
 	builder.WriteString("const LANGS = {\n")
 
 	for _, lang := range []string{"en", "fa"} {
@@ -159,6 +192,7 @@ window.go = { main: { App: {
   DefaultReportPath: () => Promise.resolve('C:\\\\Users\\\\User\\\\Documents\\\\DroidScope Reports\\\\report.pdf'),
   GenerateReport: () => Promise.resolve({ ok: true, path: 'C:\\\\Users\\\\User\\\\Documents\\\\DroidScope Reports\\\\report.pdf', bytes: 19815, pages: 3, sections: 11, error: '', generated: 0 }),
   OpenReportFolder: () => Promise.resolve(''),
+  OpenPath: () => Promise.resolve(''),
 } } };
 
 // Reports the values the browser actually resolved, so a styling problem can be

@@ -57,13 +57,15 @@ type Sampler struct {
 	history  *History
 
 	// Advanced capabilities. Each has its own cadence; none runs per tick.
-	thermal   *ThermalCollector
-	detective *detective
-	netdetect *NetworkDetective
-	finger    *Fingerprinter
-	profiles  *ProfileManager
-	store     *store.Store
-	persist   *persistQueue
+	thermal    *ThermalCollector
+	detective  *detective
+	netdetect  *NetworkDetective
+	finger     *Fingerprinter
+	profiles   *ProfileManager
+	drivers    *DriverCollector
+	automation *Automation
+	store      *store.Store
+	persist    *persistQueue
 
 	overview  types.Overview
 	processes []types.ProcessInfo
@@ -101,21 +103,23 @@ func NewSampler(version string, build string, elevated bool) *Sampler {
 	perf := newPerfCounters()
 
 	return &Sampler{
-		perf:      perf,
-		cpu:       NewCPUCollector(perf),
-		memory:    NewMemoryCollector(perf),
-		storage:   NewStorageCollector(perf),
-		network:   NewNetworkCollector(),
-		system:    NewSystemCollector(),
-		process:   NewProcessCollector(),
-		hardware:  NewHardwareCollector(),
-		history:   NewHistory(),
-		thermal:   NewThermalCollector(),
-		detective: newDetective(),
-		netdetect: NewNetworkDetective(),
-		finger:    NewFingerprinter(),
-		ready:     make(chan struct{}),
-		selfStart: time.Now(),
+		perf:       perf,
+		cpu:        NewCPUCollector(perf),
+		memory:     NewMemoryCollector(perf),
+		storage:    NewStorageCollector(perf),
+		network:    NewNetworkCollector(),
+		system:     NewSystemCollector(),
+		process:    NewProcessCollector(),
+		hardware:   NewHardwareCollector(),
+		history:    NewHistory(),
+		thermal:    NewThermalCollector(),
+		detective:  newDetective(),
+		netdetect:  NewNetworkDetective(),
+		finger:     NewFingerprinter(),
+		drivers:    NewDriverCollector(),
+		automation: NewAutomation(nil),
+		ready:      make(chan struct{}),
+		selfStart:  time.Now(),
 
 		diagnosis:  map[i18n.Lang]types.Diagnosis{},
 		bottleneck: map[i18n.Lang]types.BottleneckVerdict{},
@@ -145,6 +149,16 @@ func (s *Sampler) AttachStore(st *store.Store) {
 
 	s.profiles = NewProfileManager(st)
 	s.profiles.Refresh()
+
+	// Automation rules live in the settings table. Rebuilding the engine with
+	// the opened store loads them, or seeds the disabled presets on first run.
+	var rules RuleStore
+	if st != nil {
+		rules = st
+	}
+	s.mu.Lock()
+	s.automation = NewAutomation(rules)
+	s.mu.Unlock()
 
 	if st != nil {
 		s.persist = newPersistQueue(st)
@@ -434,6 +448,21 @@ func (s *Sampler) tick() {
 	networkFA := s.netdetect.CollectLang(overview, processes, i18n.FA)
 
 	now := time.Now()
+
+	// Automation rules see the same values the dashboard shows. The engine is
+	// evaluated once per second and keeps its own duration and cooldown state.
+	if s.automation != nil {
+		values := map[string]float64{
+			"cpu":      round1(cpuStats.Usage),
+			"memory":   round1(memoryStats.UsedPercent),
+			"diskBusy": round1(storageStats.BusyPercent),
+			"diskFree": round1(100 - storageStats.UsedPercent),
+		}
+		if thermalEN.CPUTemp != nil {
+			values["temperature"] = round1(*thermalEN.CPUTemp)
+		}
+		s.automation.Evaluate(values, now)
+	}
 
 	s.mu.Lock()
 	s.overview = overview
@@ -899,6 +928,70 @@ func (s *Sampler) SetLeakTracking(enabled bool, lang string) types.LeakReport {
 func (s *Sampler) SetLeakThreshold(mb float64, lang string) types.LeakReport {
 	s.finger.SetThreshold(mb)
 	return s.finger.LeaksLang(i18n.Normalize(lang))
+}
+
+// ─── Tool accessors: devices and automation ────────────────────────────────
+
+// Drivers returns the cached device and driver report, refreshing it when the
+// five-minute window has elapsed.
+func (s *Sampler) Drivers() types.DriverReport {
+	s.mu.RLock()
+	collector := s.drivers
+	s.mu.RUnlock()
+
+	if collector == nil {
+		return types.DriverReport{At: time.Now().Unix(), Devices: []types.DriverDevice{}}
+	}
+	return collector.Collect()
+}
+
+// Automation returns the rules, the alert history and the live values the rules
+// are evaluated against.
+func (s *Sampler) Automation() types.AutomationState {
+	s.mu.RLock()
+	engine := s.automation
+	s.mu.RUnlock()
+
+	if engine == nil {
+		return types.AutomationState{At: time.Now().Unix(), Values: map[string]float64{}}
+	}
+	return engine.State()
+}
+
+// SaveAutomationRule validates, stores and returns the updated rule set.
+func (s *Sampler) SaveAutomationRule(rule types.AutomationRule) types.AutomationState {
+	s.mu.RLock()
+	engine := s.automation
+	s.mu.RUnlock()
+
+	if engine == nil {
+		return types.AutomationState{At: time.Now().Unix()}
+	}
+	return engine.SaveRule(rule)
+}
+
+// DeleteAutomationRule removes one rule.
+func (s *Sampler) DeleteAutomationRule(id string) types.AutomationState {
+	s.mu.RLock()
+	engine := s.automation
+	s.mu.RUnlock()
+
+	if engine == nil {
+		return types.AutomationState{At: time.Now().Unix()}
+	}
+	return engine.DeleteRule(id)
+}
+
+// ClearAutomationAlerts empties the alert history.
+func (s *Sampler) ClearAutomationAlerts() types.AutomationState {
+	s.mu.RLock()
+	engine := s.automation
+	s.mu.RUnlock()
+
+	if engine == nil {
+		return types.AutomationState{At: time.Now().Unix()}
+	}
+	return engine.ClearAlerts()
 }
 
 // SelfUsage reports DroidScope's own CPU and memory, so the settings page can

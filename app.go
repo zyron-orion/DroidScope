@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -336,4 +337,62 @@ func (a *App) GetStorageStats() store.Stats {
 			i18n.Args("detail", a.storeErr))
 	}
 	return stats
+}
+
+// ─── 11. Smart Disk Analyzer ───────────────────────────────────────────────
+
+// ScanDisk analyses one folder tree on demand. It is read-only: DroidScope
+// never deletes, moves or modifies a file here.
+func (a *App) ScanDisk(root string) types.DiskScan {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			root = home
+		}
+	}
+	return monitor.ScanDisk(root)
+}
+
+// OpenPath reveals a file or folder in Explorer, the only action a scan result
+// offers.
+func (a *App) OpenPath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "no path given"
+	}
+	if _, err := os.Stat(path); err != nil {
+		return err.Error()
+	}
+	return openInExplorer(path)
+}
+
+// ─── 12. Driver & Device Intelligence ──────────────────────────────────────
+
+// GetDrivers returns the cached device tree with the driver state of each
+// device. The query costs a couple of seconds, so it is cached for five
+// minutes.
+func (a *App) GetDrivers() types.DriverReport {
+	return a.sampler.Drivers()
+}
+
+// ─── 13. Smart Automation Rules ────────────────────────────────────────────
+
+// GetAutomation returns the rules, the alert history and the live values.
+func (a *App) GetAutomation() types.AutomationState {
+	return a.sampler.Automation()
+}
+
+// SaveAutomationRule creates or updates one rule.
+func (a *App) SaveAutomationRule(rule types.AutomationRule) types.AutomationState {
+	return a.sampler.SaveAutomationRule(rule)
+}
+
+// DeleteAutomationRule removes one rule.
+func (a *App) DeleteAutomationRule(id string) types.AutomationState {
+	return a.sampler.DeleteAutomationRule(id)
+}
+
+// ClearAutomationAlerts empties the alert history.
+func (a *App) ClearAutomationAlerts() types.AutomationState {
+	return a.sampler.ClearAutomationAlerts()
 }

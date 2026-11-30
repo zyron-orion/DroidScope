@@ -16,6 +16,8 @@ export type PageId =
   | 'network'
   | 'profiles'
   | 'diagnostics'
+  | 'analyzer'
+  | 'automation'
   | 'settings'
   | 'about'
 
@@ -581,4 +583,107 @@ export interface StorageStatsPayload {
   healthCount: number
   oldestSample: number
   lastError: string
+}
+
+// ─── Smart disk analyser ───────────────────────────────────────────────────
+
+export interface DiskEntry {
+  path: string
+  name: string
+  size: number
+  isDir: boolean
+  modTime: number
+  /** Percentage of the scanned total. */
+  share: number
+}
+
+export interface DiskFile {
+  path: string
+  name: string
+  size: number
+  modTime: number
+}
+
+export interface DiskSuggestion {
+  /** temp, windows-temp, update-cache, recycle-bin, installers, logs, cache */
+  kind: string
+  path: string
+  size: number
+}
+
+export interface DiskScan {
+  root: string
+  at: number
+  totalBytes: number
+  files: number
+  dirs: number
+  entries: DiskEntry[] | null
+  largeFiles: DiskFile[] | null
+  suggestions: DiskSuggestion[] | null
+  truncated: boolean
+  skipped: number
+  durationMs: number
+  error: string
+}
+
+// ─── Driver and device intelligence ────────────────────────────────────────
+
+export interface DriverDevice {
+  name: string
+  class: string
+  manufacturer: string
+  deviceId: string
+  status: string
+  errorCode: number
+  problem: boolean
+  unknown: boolean
+  signed: boolean
+  driverVersion: string
+  driverDate: number
+  infName: string
+}
+
+export interface DriverReport {
+  at: number
+  total: number
+  problemCount: number
+  unknownCount: number
+  unsignedCount: number
+  devices: DriverDevice[] | null
+  error: string
+}
+
+// ─── Smart automation rules ────────────────────────────────────────────────
+
+export interface AutomationRule {
+  id: string
+  enabled: boolean
+  /** cpu, memory, temperature, diskBusy, diskFree */
+  metric: string
+  /** gt, gte, lt, lte */
+  operator: string
+  threshold: number
+  durationSec: number
+  cooldownSec: number
+  label: string
+  createdAt: number
+}
+
+export interface AutomationAlert {
+  id: string
+  ruleId: string
+  at: number
+  metric: string
+  operator: string
+  value: number
+  threshold: number
+  severity: string
+}
+
+export interface AutomationState {
+  at: number
+  rules: AutomationRule[] | null
+  alerts: AutomationAlert[] | null
+  values: Record<string, number>
+  storageError: string
 }

@@ -11,13 +11,13 @@
 **A Windows performance-analysis platform that explains what your machine is
 doing — and why.**
 
-Real CPU, memory, storage, network, process and hardware readings, plus nine
+Real CPU, memory, storage, network, process and hardware readings, plus thirteen
 analysis engines that turn those numbers into answers. Built with Go, Wails and
 React. Everything runs locally.
 
 **No cloud. No account. No tracking. Just your system.**
 
-- Ten capabilities, all backed by real engines — no mock-ups, no placeholder data
+- Thirteen capabilities, all backed by real engines — no mock-ups, no placeholder data
 - History stored in SQLite on your own disk
 - Rule-based diagnosis you can inspect: every finding shows its evidence
 - One-click PDF report, generated offline
@@ -34,7 +34,7 @@ Windows 10 updates.
 
 To build it yourself, see [Build it](#build-it).
 
-## The ten capabilities
+## The thirteen capabilities
 
 Each one is a real engine in Go with a matching view in the interface. Nothing is
 a mock-up: every panel reads from the backend, and every button calls a bound
@@ -42,7 +42,7 @@ method.
 
 ## How the interface is organised
 
-Eight pages, grouped by what you are trying to do. Each page opens on its main
+Ten pages, grouped by what you are trying to do. Each page opens on its main
 view; the detailed monitor screens live as tabs inside the page they belong to,
 so the sidebar stays short without hiding anything.
 
@@ -128,6 +128,9 @@ the same values.
 | 8 | **Smart Performance Profiles** | Gaming, Productivity, Power Saving and Balanced, each mapped to a different Windows power plan. Reversible through a recorded baseline. No services stopped, no registry edits, no security changes, no frame-rate promises. | Performance Profiles |
 | 9 | **System Health Score** | 0–100 from CPU 24%, memory 26%, storage 20%, thermal 16%, stability 14%. A category without data is excluded and its weight redistributed, so a missing sensor never lowers the score. | Overview → Health |
 | 10 | **Diagnostic Report** | Writes a multi-page PDF 1.4 to `Documents\DroidScope Reports`, generated locally with no library and no network call. Every section states where its numbers came from. | Diagnostic Center → Report |
+| 11 | **Smart Disk Analyzer** | Walks a folder on demand with an eight-second budget, aggregates every immediate child, finds the 50 largest files and flags known heavy folders such as `%TEMP%`, the update cache and installer downloads. Read-only: it never deletes or moves anything, and every row has an "open in Explorer" action instead. | Storage Analyzer |
+| 12 | **Driver & Device Intelligence** | Reads `Win32_PnPEntity` and `Win32_PnPSignedDriver` and merges them per device: Config Manager error codes, devices with no driver, unsigned drivers, driver versions and INF names. Cached for five minutes because the query costs a couple of seconds. | Hardware & Thermal → Drivers |
+| 13 | **Smart Automation Rules** | Threshold rules over live values (CPU, memory, CPU temperature, disk busy/free) with duration and cooldown, evaluated every second. A rule fires an alert only after the condition has held for the configured time; alerts appear in-app with the measured value and the threshold. Rules persist in SQLite; three disabled presets ship as examples. | Automation |
 
 ## Build it
 
@@ -181,7 +184,7 @@ wails build
 iscc installer\DroidScope.iss
 ```
 
-That writes `installer\Output\DroidScope-0.3.0-Setup.exe`. The script checks for the
+That writes `installer\Output\DroidScope-0.4.0-Setup.exe`. The script checks for the
 WebView2 runtime and warns rather than blocking, creates Start Menu and optional
 desktop shortcuts, launches the app afterwards, and removes the database on
 uninstall.
@@ -366,7 +369,7 @@ internal/report/            PDF generation
   report.go                 Report sections
 src/services/backend.ts     Typed bridge to the Go methods
 src/hooks/                  Polling hooks over that bridge
-src/pages/Workspace.tsx     The eight pages, and which views each one holds
+src/pages/Workspace.tsx     The ten pages, and which views each one holds
 src/pages/Pages.tsx         The monitor views, reused as tabs inside the pages
 src/pages/Advanced.tsx      The analysis views, reused as tabs inside the pages
 src/components/ui.tsx       Shared panels, badges, meters, score ring

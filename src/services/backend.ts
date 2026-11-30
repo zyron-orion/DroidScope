@@ -6,8 +6,12 @@
 import type {
   AppFingerprintPayload,
   AppInfo,
+  AutomationRule,
+  AutomationState,
   BottleneckVerdict,
   Diagnosis,
+  DiskScan,
+  DriverReport,
   HardwareInfo,
   HealthReport,
   LeakReport,
@@ -60,6 +64,17 @@ interface BackendBridge {
   OpenReportFolder(): Promise<string>
   GetSelfUsage(): Promise<SelfUsage>
   GetStorageStats(): Promise<StorageStatsPayload>
+
+  /** Walks a folder tree and reports sizes. Read-only: nothing is changed. */
+  ScanDisk(root: string): Promise<DiskScan>
+  GetDrivers(): Promise<DriverReport>
+  GetAutomation(): Promise<AutomationState>
+  SaveAutomationRule(rule: AutomationRule): Promise<AutomationState>
+  DeleteAutomationRule(id: string): Promise<AutomationState>
+  ClearAutomationAlerts(): Promise<AutomationState>
+  /** Opens a folder in Explorer. Resolves to an empty string on success, or a
+   *  display-ready message on failure. */
+  OpenPath(path: string): Promise<string>
 }
 
 declare global {
@@ -113,4 +128,12 @@ export const backend = {
   openReportFolder: () => bridge().OpenReportFolder(),
   selfUsage: () => bridge().GetSelfUsage(),
   storageStats: () => bridge().GetStorageStats(),
+
+  scanDisk: (root: string) => bridge().ScanDisk(root),
+  drivers: () => bridge().GetDrivers(),
+  automation: () => bridge().GetAutomation(),
+  saveAutomationRule: (rule: AutomationRule) => bridge().SaveAutomationRule(rule),
+  deleteAutomationRule: (id: string) => bridge().DeleteAutomationRule(id),
+  clearAutomationAlerts: () => bridge().ClearAutomationAlerts(),
+  openPath: (path: string) => bridge().OpenPath(path),
 }

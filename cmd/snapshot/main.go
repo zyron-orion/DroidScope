@@ -40,6 +40,9 @@ type registry struct {
 	Storage       any `json:"storageStats"`
 	Self          any `json:"selfUsage"`
 	DefaultPath   any `json:"defaultReportPath"`
+	Disk          any `json:"diskScan"`
+	Drivers       any `json:"drivers"`
+	Automation    any `json:"automation"`
 }
 
 func collect(sampler *monitor.Sampler, lang i18n.Lang) registry {
@@ -61,6 +64,9 @@ func collect(sampler *monitor.Sampler, lang i18n.Lang) registry {
 		Health:        sampler.Health(language),
 		Storage:       sampler.StorageStats(language),
 		Self:          sampler.SelfUsage(),
+		Disk:          monitor.ScanDisk(`D:\DroidScope\internal`),
+		Drivers:       sampler.Drivers(),
+		Automation:    sampler.Automation(),
 	}
 }
 

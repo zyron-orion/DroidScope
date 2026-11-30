@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { PageId, Route, TabId, Theme } from './types'
 import AppLayout, { pageMeta } from './layouts/AppLayout'
 import { WorkspacePage, defaultTab, legacyRoutes, pageTabs } from './pages/Workspace'
+import { AlertBanner } from './pages/Tools'
 import { useMonitorData } from './hooks/useMonitorData'
 import { backend } from './services/backend'
 import { I18nContext, isRTL, translate } from './i18n'
@@ -9,7 +10,7 @@ import type { I18nValue, Lang } from './i18n'
 
 const validPages: PageId[] = [
   'overview', 'detective', 'history', 'apps', 'thermal', 'network',
-  'profiles', 'diagnostics', 'settings', 'about',
+  'profiles', 'diagnostics', 'analyzer', 'automation', 'settings', 'about',
 ]
 
 /**
@@ -174,6 +175,9 @@ export default function App() {
       uptime={overview?.system.uptimeSec ?? 0}
       hostname={overview?.system.hostname ?? ''}
       loading={loading}
-    >{children}</AppLayout>
+    >{/* An automation alert outranks the page: it is the one thing that should
+      be seen no matter which screen is open. */}
+      <AlertBanner onOpen={() => navigate('automation')} />
+      {children}</AppLayout>
   </I18nContext.Provider>
 }

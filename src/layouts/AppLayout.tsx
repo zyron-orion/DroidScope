@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Activity, Bell, ChevronDown, FileText, House, Info, Layers, Menu, Monitor, Moon, Network, Power, Radar, Search, Settings, Sun, Thermometer, Timer, X, Zap } from 'lucide-react'
+import { Activity, Bell, BellRing, ChevronDown, FileText, House, Info, Layers, Menu, Monitor, Moon, Network, PieChart, Power, Radar, Search, Settings, Sun, Thermometer, Timer, X, Zap } from 'lucide-react'
 import type { PageId, TabId, Theme } from '../types'
 import { formatUptime } from '../services/format'
 import { defaultTab, pageTabs } from '../pages/Workspace'
@@ -17,6 +17,8 @@ export const pageMeta: Record<PageId, { titleKey: MessageKey; descKey: MessageKe
   network: { titleKey: 'page.network.title', descKey: 'page.network.desc' },
   profiles: { titleKey: 'page.profiles.title', descKey: 'page.profiles.desc' },
   diagnostics: { titleKey: 'page.diagnostics.title', descKey: 'page.diagnostics.desc' },
+  analyzer: { titleKey: 'page.analyzer.title', descKey: 'page.analyzer.desc' },
+  automation: { titleKey: 'page.automation.title', descKey: 'page.automation.desc' },
   settings: { titleKey: 'page.settings.title', descKey: 'page.settings.desc' },
   about: { titleKey: 'page.about.title', descKey: 'page.about.desc' },
 }
@@ -49,6 +51,8 @@ const navGroups: NavGroup[] = [
     items: [
       { id: 'profiles', labelKey: 'nav.profiles', icon: Zap },
       { id: 'diagnostics', labelKey: 'nav.diagnostics', icon: FileText },
+      { id: 'analyzer', labelKey: 'nav.analyzer', icon: PieChart },
+      { id: 'automation', labelKey: 'nav.automation', icon: BellRing },
     ],
   },
   {
