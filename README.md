@@ -1,5 +1,11 @@
 # DroidScope
 
+[![CI](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyron-orion/DroidScope/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/zyron-orion/DroidScope?style=flat-square&color=2ea44f)](https://github.com/zyron-orion/DroidScope/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/zyron-orion/DroidScope/total?style=flat-square)](https://github.com/zyron-orion/DroidScope/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6?style=flat-square)](https://github.com/zyron-orion/DroidScope/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+
 **Read this in:** English · [فارسی](README.fa.md)
 
 **A Windows performance-analysis platform that explains what your machine is
