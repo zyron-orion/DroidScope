@@ -24,7 +24,7 @@ export interface MonitorState {
   killProcess: (pid: number) => Promise<string>
 }
 
-export function useMonitorData(withProcesses = true): MonitorState {
+export function useMonitorData(withProcesses = true, lang: string = 'en'): MonitorState {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [processes, setProcesses] = useState<ProcessInfo[]>([])
   const [hardware, setHardware] = useState<HardwareInfo | null>(null)
@@ -100,7 +100,8 @@ export function useMonitorData(withProcesses = true): MonitorState {
     return () => { cancelled = true; if (timer) window.clearTimeout(timer) }
   }, [nonce, withProcesses])
 
-  // Static data: read once, then only when the backend says it changed.
+  // Static data: read once, then again when the language changes because the
+  // backend renders its labels and sentences in the selected language.
   useEffect(() => {
     let cancelled = false
     const load = async () => {
@@ -115,7 +116,7 @@ export function useMonitorData(withProcesses = true): MonitorState {
     }
     void load()
     return () => { cancelled = true }
-  }, [nonce])
+  }, [nonce, lang])
 
   const killProcess = useCallback(async (pid: number) => {
     const message = await backend.kill(pid)

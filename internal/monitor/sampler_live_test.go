@@ -162,14 +162,14 @@ func TestSamplerApiSurface(t *testing.T) {
 	})
 
 	t.Run("hardware", func(t *testing.T) {
-		hardware := sampler.Hardware()
+		hardware := sampler.Hardware("en")
 		if hardware.DataSource == "" {
 			t.Error("hardware has no data source")
 		}
 	})
 
 	t.Run("diagnosis", func(t *testing.T) {
-		diagnosis := sampler.Diagnosis()
+		diagnosis := sampler.Diagnosis("en")
 		if diagnosis.RulesRun == 0 {
 			t.Error("no rules ran")
 		}
@@ -192,7 +192,7 @@ func TestSamplerApiSurface(t *testing.T) {
 	})
 
 	t.Run("bottleneck", func(t *testing.T) {
-		verdict := sampler.Bottleneck()
+		verdict := sampler.Bottleneck("en")
 		switch verdict.Primary {
 		case "CPU", "Memory", "Disk", "Network", "GPU", "Combination", "none", "unknown":
 		default:
@@ -210,7 +210,7 @@ func TestSamplerApiSurface(t *testing.T) {
 	})
 
 	t.Run("health", func(t *testing.T) {
-		health := sampler.Health()
+		health := sampler.Health("en")
 		withinRange(t, "health score", float64(health.Score), 0, 100)
 		if health.Grade == "" {
 			t.Error("health has no grade")
@@ -234,7 +234,7 @@ func TestSamplerApiSurface(t *testing.T) {
 	})
 
 	t.Run("thermal", func(t *testing.T) {
-		thermal := sampler.Thermal()
+		thermal := sampler.Thermal("en")
 		withinRange(t, "thermal pressure score", float64(thermal.PressureScore), 0, 100)
 		if len(thermal.SourcesTried) == 0 {
 			t.Error("the probe log is empty; it must record what was attempted")
@@ -256,7 +256,7 @@ func TestSamplerApiSurface(t *testing.T) {
 	})
 
 	t.Run("network", func(t *testing.T) {
-		network := sampler.NetworkDetail()
+		network := sampler.NetworkDetail("en")
 		if network.DownloadBps < 0 || network.UploadBps < 0 {
 			t.Error("negative transfer rate")
 		}
@@ -280,7 +280,7 @@ func TestSamplerApiSurface(t *testing.T) {
 	})
 
 	t.Run("leaks", func(t *testing.T) {
-		report := sampler.Leaks()
+		report := sampler.Leaks("en")
 		if report.WindowMinutes <= 0 {
 			t.Error("leak report has no window")
 		}
@@ -299,7 +299,7 @@ func TestSamplerApiSurface(t *testing.T) {
 	})
 
 	t.Run("fingerprints", func(t *testing.T) {
-		payload := sampler.Fingerprints()
+		payload := sampler.Fingerprints("en")
 		if payload.Note == "" {
 			t.Error("the fingerprint payload must explain itself")
 		}
@@ -322,7 +322,7 @@ func TestSamplerApiSurface(t *testing.T) {
 	})
 
 	t.Run("profiles", func(t *testing.T) {
-		payload := sampler.Profiles()
+		payload := sampler.Profiles("en")
 		if len(payload.Profiles) != 4 {
 			t.Fatalf("expected 4 profiles, got %d", len(payload.Profiles))
 		}
@@ -356,7 +356,7 @@ func TestSamplerApiSurface(t *testing.T) {
 			}
 		}
 
-		stats := sampler.TimelineStats()
+		stats := sampler.TimelineStats("en")
 		if stats.Path == "" {
 			t.Error("timeline stats have no database path")
 		}
@@ -393,7 +393,7 @@ func TestPurgeHistoryClearsMemoryToo(t *testing.T) {
 	for time.Now().Before(deadline) {
 		if len(sampler.Metrics("1m", -1)) > 3 &&
 			len(sampler.Timeline("1m")) > 0 &&
-			len(sampler.Fingerprints().Apps) > 0 {
+			len(sampler.Fingerprints("en").Apps) > 0 {
 			break
 		}
 		time.Sleep(500 * time.Millisecond)
@@ -403,7 +403,7 @@ func TestPurgeHistoryClearsMemoryToo(t *testing.T) {
 	if before == 0 {
 		t.Fatal("no samples collected to clear")
 	}
-	if len(sampler.Fingerprints().Apps) == 0 {
+	if len(sampler.Fingerprints("en").Apps) == 0 {
 		t.Fatal("no application profiles collected to clear")
 	}
 
@@ -417,10 +417,10 @@ func TestPurgeHistoryClearsMemoryToo(t *testing.T) {
 	if after := len(sampler.Traffic("1m")); after != 0 {
 		t.Errorf("live traffic still holds %d points after purge", after)
 	}
-	if after := len(sampler.Fingerprints().Apps); after != 0 {
+	if after := len(sampler.Fingerprints("en").Apps); after != 0 {
 		t.Errorf("%d application profiles survived the purge", after)
 	}
-	if after := len(sampler.Leaks().Suspects); after != 0 {
+	if after := len(sampler.Leaks("en").Suspects); after != 0 {
 		t.Errorf("%d leak suspects survived the purge", after)
 	}
 	if after := len(sampler.Timeline("1h")); after != 0 {
@@ -472,13 +472,13 @@ func TestSamplerCloseIsSafeAndIdempotent(t *testing.T) {
 	// Reading after shutdown must return something sane rather than panic.
 	_ = sampler.Overview()
 	_ = sampler.Processes()
-	_ = sampler.Diagnosis()
-	_ = sampler.Health()
-	_ = sampler.Thermal()
-	_ = sampler.Leaks()
-	_ = sampler.Profiles()
+	_ = sampler.Diagnosis("en")
+	_ = sampler.Health("en")
+	_ = sampler.Thermal("en")
+	_ = sampler.Leaks("en")
+	_ = sampler.Profiles("en")
 	_ = sampler.Timeline("1h")
-	_ = sampler.TimelineStats()
+	_ = sampler.TimelineStats("en")
 	_ = sampler.SelfUsage()
 
 	// The sampler closes the store it was given, so durability is checked by

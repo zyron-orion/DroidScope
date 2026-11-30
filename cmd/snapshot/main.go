@@ -1,5 +1,9 @@
 // Snapshot dumps one real reading from every engine to JSON, so the frontend can
 // be verified against genuine backend output instead of hand-written fixtures.
+//
+// The engines now render their prose in the language they are asked for, so the
+// snapshot holds one complete payload per language. The render check then serves
+// the matching set when the stub's SetLanguage is called.
 package main
 
 import (
@@ -10,30 +14,53 @@ import (
 	"os"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/monitor"
 	"droidscope/internal/report"
 	"droidscope/internal/store"
 )
 
-type payload struct {
-	Overview  any `json:"overview"`
-	Processes any `json:"processes"`
-	Hardware  any `json:"hardware"`
-	AppInfo   any `json:"appInfo"`
+// registry mirrors the bound API surface for one language.
+type registry struct {
+	Overview      any `json:"overview"`
+	Processes     any `json:"processes"`
+	Hardware      any `json:"hardware"`
+	AppInfo       any `json:"appInfo"`
+	Timeline      any `json:"timeline"`
+	TimelineStats any `json:"timelineStats"`
+	Diagnosis     any `json:"diagnosis"`
+	Fingerprint   any `json:"fingerprints"`
+	Thermal       any `json:"thermal"`
+	Network       any `json:"networkDetail"`
+	Bottleneck    any `json:"bottleneck"`
+	Leaks         any `json:"leaks"`
+	Profiles      any `json:"profiles"`
+	Health        any `json:"health"`
+	Storage       any `json:"storageStats"`
+	Self          any `json:"selfUsage"`
+	DefaultPath   any `json:"defaultReportPath"`
+}
 
-	Diagnosis   any `json:"diagnosis"`
-	Timeline    any `json:"timeline"`
-	TimelineS   any `json:"timelineStats"`
-	Fingerprint any `json:"fingerprints"`
-	Thermal     any `json:"thermal"`
-	Network     any `json:"networkDetail"`
-	Bottleneck  any `json:"bottleneck"`
-	Leaks       any `json:"leaks"`
-	Profiles    any `json:"profiles"`
-	Health      any `json:"health"`
-	Storage     any `json:"storageStats"`
-	Self        any `json:"selfUsage"`
-	DefaultPath any `json:"defaultReportPath"`
+func collect(sampler *monitor.Sampler, lang i18n.Lang) registry {
+	language := string(lang)
+	return registry{
+		Overview:      sampler.Overview(),
+		Processes:     sampler.Processes(),
+		Hardware:      sampler.Hardware(language),
+		AppInfo:       sampler.App(),
+		Timeline:      sampler.Timeline("1h"),
+		TimelineStats: sampler.TimelineStats(language),
+		Diagnosis:     sampler.Diagnosis(language),
+		Fingerprint:   sampler.Fingerprints(language),
+		Thermal:       sampler.Thermal(language),
+		Network:       sampler.NetworkDetail(language),
+		Bottleneck:    sampler.Bottleneck(language),
+		Leaks:         sampler.Leaks(language),
+		Profiles:      sampler.Profiles(language),
+		Health:        sampler.Health(language),
+		Storage:       sampler.StorageStats(language),
+		Self:          sampler.SelfUsage(),
+	}
 }
 
 func main() {
@@ -60,27 +87,12 @@ func main() {
 	}
 	time.Sleep(wait)
 
-	// Push a few synthetic-free extra samples by simply waiting: the ticker
-	// already produced real ones. Force one rollup so the hourly path is real.
+	// Force one rollup so the hourly path is real.
 	_ = st.RollupHour()
 
-	out := payload{
-		Overview:    sampler.Overview(),
-		Processes:   sampler.Processes(),
-		Hardware:    sampler.Hardware(),
-		AppInfo:     sampler.App(),
-		Diagnosis:   sampler.Diagnosis(),
-		Timeline:    sampler.Timeline("1h"),
-		TimelineS:   sampler.TimelineStats(),
-		Fingerprint: sampler.Fingerprints(),
-		Thermal:     sampler.Thermal(),
-		Network:     sampler.NetworkDetail(),
-		Bottleneck:  sampler.Bottleneck(),
-		Leaks:       sampler.Leaks(),
-		Profiles:    sampler.Profiles(),
-		Health:      sampler.Health(),
-		Storage:     sampler.StorageStats(),
-		Self:        sampler.SelfUsage(),
+	out := map[string]registry{
+		string(i18n.EN): collect(sampler, i18n.EN),
+		string(i18n.FA): collect(sampler, i18n.FA),
 	}
 
 	var buffer bytes.Buffer
@@ -105,23 +117,24 @@ func main() {
 
 	// An optional fourth argument produces a diagnostic report through exactly
 	// the same path app.go uses, so the PDF can be verified against live data.
+	// The report is deliberately English: the PDF encoder only carries WinAnsi.
 	if len(os.Args) > 4 {
 		data := report.Data{
 			Generated:  time.Now(),
 			App:        sampler.App(),
 			Overview:   sampler.Overview(),
-			Hardware:   sampler.Hardware(),
+			Hardware:   sampler.Hardware(string(i18n.EN)),
 			Processes:  sampler.Processes(),
-			Diagnosis:  sampler.Diagnosis(),
-			Bottleneck: sampler.Bottleneck(),
-			Health:     sampler.Health(),
-			Thermal:    sampler.Thermal(),
-			Network:    sampler.NetworkDetail(),
-			Apps:       sampler.Fingerprints().Apps,
+			Diagnosis:  sampler.Diagnosis(string(i18n.EN)),
+			Bottleneck: sampler.Bottleneck(string(i18n.EN)),
+			Health:     sampler.Health(string(i18n.EN)),
+			Thermal:    sampler.Thermal(string(i18n.EN)),
+			Network:    sampler.NetworkDetail(string(i18n.EN)),
+			Apps:       sampler.Fingerprints(string(i18n.EN)).Apps,
 			Timeline:   sampler.Timeline("24h"),
-			Leaks:      sampler.Leaks(),
+			Leaks:      sampler.Leaks(string(i18n.EN)),
 		}
-		stats := sampler.StorageStats()
+		stats := sampler.StorageStats(string(i18n.EN))
 		data.StorePath = stats.Path
 		data.StoreSize = stats.SizeBytes
 		data.SampleCount = stats.SampleCount

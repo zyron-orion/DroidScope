@@ -3,6 +3,7 @@ import type { PageId, Route, TabId, Theme } from './types'
 import AppLayout, { pageMeta } from './layouts/AppLayout'
 import { WorkspacePage, defaultTab, legacyRoutes, pageTabs } from './pages/Workspace'
 import { useMonitorData } from './hooks/useMonitorData'
+import { backend } from './services/backend'
 import { I18nContext, isRTL, translate } from './i18n'
 import type { I18nValue, Lang } from './i18n'
 
@@ -44,7 +45,7 @@ export default function App() {
   // The process table is a few hundred rows and only two views render it, so it
   // is not polled while the user is looking at something else.
   const needsProcesses = route.page === 'overview' && (route.tab === 'processes' || route.tab === 'memory')
-  const { overview, processes, hardware, appInfo, loading, error, warnings, refresh, killProcess } = useMonitorData(needsProcesses)
+  const { overview, processes, hardware, appInfo, loading, error, warnings, refresh, killProcess } = useMonitorData(needsProcesses, lang)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -57,6 +58,19 @@ export default function App() {
     document.documentElement.lang = lang
     document.documentElement.dir = isRTL(lang) ? 'rtl' : 'ltr'
     localStorage.setItem('droidscope-lang', lang)
+  }, [lang])
+
+  // The analysis engines write their own sentences from measured values, so the
+  // language has to reach the backend once per switch. Every bound call then
+  // stays free of a language argument, and each page picks up the new text on
+  // its next poll.
+  useEffect(() => {
+    try {
+      void backend.setLanguage(lang).catch(() => undefined)
+    } catch {
+      // A plain browser preview has no backend; the pages already show their
+      // own "backend unavailable" state.
+    }
   }, [lang])
 
   const i18n = useMemo<I18nValue>(() => ({

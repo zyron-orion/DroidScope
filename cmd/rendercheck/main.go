@@ -1,6 +1,10 @@
 // Serves the built frontend with a stubbed Wails bridge for render testing.
 // The stub returns the real snapshot captured from the running backend, so the
 // pages are verified against genuine values rather than invented fixtures.
+//
+// The snapshot contains one payload per interface language. The stub honours
+// SetLanguage the way the real backend does, so a page can be rendered and
+// checked in Persian without the desktop shell.
 package main
 
 import (
@@ -23,7 +27,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	var values map[string]json.RawMessage
+	var values map[string]map[string]json.RawMessage
 	if err := json.Unmarshal(snapshot, &values); err != nil {
 		fmt.Fprintln(os.Stderr, "parse snapshot:", err)
 		os.Exit(1)
@@ -82,8 +86,8 @@ func main() {
 }
 
 // buildStub generates a window.go.main.App object whose every method resolves to
-// the matching snapshot value.
-func buildStub(values map[string]json.RawMessage) string {
+// the matching snapshot value for the language currently selected.
+func buildStub(values map[string]map[string]json.RawMessage) string {
 	type method struct {
 		name string
 		key  string
@@ -119,23 +123,33 @@ func buildStub(values map[string]json.RawMessage) string {
 	builder.WriteString("try{var q=new URLSearchParams(location.search);" +
 		"var t=q.get('theme');if(t)localStorage.setItem('droidscope-theme',t);" +
 		"var l=q.get('lang');if(l)localStorage.setItem('droidscope-lang',l);}catch(e){}\n")
-	builder.WriteString("const S = {\n")
-	for _, m := range methods {
-		raw, ok := values[m.key]
-		if !ok {
-			raw = json.RawMessage("null")
+	builder.WriteString("const LANGS = {\n")
+
+	for _, lang := range []string{"en", "fa"} {
+		builder.WriteString("  " + lang + ": {\n")
+		for _, m := range methods {
+			raw, ok := values[lang][m.key]
+			if !ok {
+				raw = json.RawMessage("null")
+			}
+			fmt.Fprintf(&builder, "    %s: %s,\n", m.name, raw)
 		}
-		fmt.Fprintf(&builder, "  %s: %s,\n", m.name, raw)
+		builder.WriteString("  },\n")
 	}
 	builder.WriteString("};\n")
 
+	// The frontend calls SetLanguage on mount and on every switch, exactly as it
+	// would against the real backend.
 	builder.WriteString(`
 const EMPTY_METRICS = [];
+let current = 'en';
+window.__stubLang = () => current;
 window.go = { main: { App: {
+  SetLanguage: (lang) => { current = String(lang || '').indexOf('fa') === 0 ? 'fa' : 'en'; return Promise.resolve(); },
 `)
 	for _, m := range methods {
 		fmt.Fprintf(&builder,
-			"  %s: (...args) => Promise.resolve(S.%s),\n", m.name, m.name)
+			"  %s: (...args) => Promise.resolve(LANGS[current].%s),\n", m.name, m.name)
 	}
 	builder.WriteString(`
   GetMetrics: () => Promise.resolve(EMPTY_METRICS),
@@ -161,6 +175,7 @@ setTimeout(function () {
     probe.setAttribute('data-var-text', cs.getPropertyValue('--text').trim());
     probe.setAttribute('data-var-muted', cs.getPropertyValue('--muted').trim());
     probe.setAttribute('data-h2-color', h2c);
+    probe.setAttribute('data-lang', window.__stubLang());
 
     // Walk up from the heading so it is obvious which ancestor sets the colour.
     var chain = [];

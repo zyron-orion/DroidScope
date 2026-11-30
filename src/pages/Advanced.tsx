@@ -64,6 +64,17 @@ const trendKeys: Record<string, string> = {
 }
 const trendLabel = (t: Translate, value: string) => t(trendKeys[value] ?? value)
 
+// The engine classifies an application into one of these roles and sends the
+// identifier; the label itself is translated here.
+const categoryKeys: Record<string, string> = {
+  Browser: 'adv.apps.category.browser', Development: 'adv.apps.category.development',
+  Runtime: 'adv.apps.category.runtime', Game: 'adv.apps.category.game',
+  Media: 'adv.apps.category.media', Communication: 'adv.apps.category.communication',
+  Security: 'adv.apps.category.security', Windows: 'adv.apps.category.windows',
+  Application: 'adv.apps.category.application',
+}
+const categoryLabel = (t: Translate, value: string) => categoryKeys[value] ? t(categoryKeys[value]) : value
+
 const sensorKindKeys: Record<string, string> = {
   cpu: 'adv.sensorKind.cpu', gpu: 'adv.sensorKind.gpu', storage: 'adv.sensorKind.storage',
   motherboard: 'adv.sensorKind.motherboard', fan: 'adv.sensorKind.fan',
@@ -287,7 +298,7 @@ function AppCard({ app, now }: { app: AppProfile; now: number }) {
     <div className="app-card-head">
       <div style={{ minWidth: 0 }}>
         <strong>{app.name}</strong>
-        <small>{app.category} · {t('adv.apps.seen', { age: ageOf(t, app.lastSeen, now) })}</small>
+        <small>{categoryLabel(t, app.category)} · {t('adv.apps.seen', { age: ageOf(t, app.lastSeen, now) })}</small>
       </div>
       <StatePill state={app.running ? 'ok' : 'off'}>{app.running ? t('adv.apps.running') : t('adv.apps.idle')}</StatePill>
     </div>

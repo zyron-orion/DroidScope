@@ -8,6 +8,7 @@ import (
 
 	"github.com/shirou/gopsutil/v4/process"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 	"droidscope/internal/winapi"
 )
@@ -148,17 +149,25 @@ func processGlyph(name string) string {
 }
 
 // Kill terminates a process and converts the raw Windows failure into a message
-// the UI can display.
+// the UI can display, in English.
 func (c *ProcessCollector) Kill(pid int32) error {
+	return c.KillProcessLang(pid, i18n.EN)
+}
+
+// KillProcessLang terminates a process and converts the raw Windows failure into
+// a message the UI can display in lang. PIDs 0 and 4 are refused before Windows
+// is asked, and the operating system's own refusal text is passed through
+// verbatim because it names the real cause.
+func (c *ProcessCollector) KillProcessLang(pid int32, lang i18n.Lang) error {
 	// PIDs 0 and 4 are the idle and system pseudo-processes; Windows cannot
 	// terminate them and reporting access denied would be misleading.
 	if pid <= 4 {
-		return &KillError{Message: "This is a Windows system process and cannot be terminated."}
+		return &KillError{Message: i18n.T(lang, "process.kill.system", nil)}
 	}
 
 	target, err := process.NewProcess(pid)
 	if err != nil {
-		return &KillError{Message: "The process has already exited."}
+		return &KillError{Message: i18n.T(lang, "process.kill.exited", nil)}
 	}
 
 	if err := target.Kill(); err != nil {

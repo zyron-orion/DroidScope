@@ -36,6 +36,8 @@ interface BackendBridge {
   KillProcess(pid: number): Promise<string>
   GetAppInfo(): Promise<AppInfo>
 
+  /** Selects the language the engines render their prose in. */
+  SetLanguage(lang: string): Promise<void>
   GetDiagnosis(): Promise<Diagnosis>
   GetTimeline(rangeID: string): Promise<TimelinePoint[]>
   GetTimelineStats(): Promise<TimelineStats>
@@ -90,6 +92,7 @@ export const backend = {
   kill: (pid: number) => bridge().KillProcess(pid),
   appInfo: () => bridge().GetAppInfo(),
 
+  setLanguage: (lang: string) => bridge().SetLanguage(lang),
   diagnosis: () => bridge().GetDiagnosis(),
   timeline: (rangeID: string) => bridge().GetTimeline(rangeID),
   timelineStats: () => bridge().GetTimelineStats(),

@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 	"droidscope/internal/winapi"
 )
@@ -31,6 +32,13 @@ type ProfileManager struct {
 
 	store SettingStore
 	last  string
+
+	// lastKey and lastArgs are the message id and the values that produced last.
+	// The sentence itself is always kept in English — that is what the API and
+	// the PDF report have always shown — and these two fields let a later read
+	// render the same result in another language without repeating the action.
+	lastKey  string
+	lastArgs i18n.P
 
 	active    winapi.PowerScheme
 	activeAt  time.Time
@@ -131,12 +139,23 @@ func (m *ProfileManager) Refresh() {
 	m.activeErr = err
 }
 
-// Payload builds the profiles page.
+// Payload builds the profiles page in English. The interface calls PayloadLang
+// with the language the user chose; staying English by default keeps the API and
+// the PDF report independent of a UI setting.
 func (m *ProfileManager) Payload() types.ProfilePayload {
+	return m.PayloadLang(i18n.EN)
+}
+
+// PayloadLang builds the profiles page, rendering its prose in the requested
+// language. Profile identifiers, option keys, the plan names Windows reports and
+// the support flags are not translated: the interface and Windows own those.
+func (m *ProfileManager) PayloadLang(lang i18n.Lang) types.ProfilePayload {
 	m.mu.Lock()
 	scheme := m.active
 	readErr := m.activeErr
 	last := m.last
+	lastKey := m.lastKey
+	lastArgs := m.lastArgs
 	applying := m.applying
 	m.mu.Unlock()
 
@@ -154,17 +173,15 @@ func (m *ProfileManager) Payload() types.ProfilePayload {
 		ActiveSchemeID: scheme.ID,
 		Elevated:       winapi.IsElevated(),
 		CanApply:       readErr == nil,
-		LastResult:     last,
+		LastResult:     localizedText(lang, lastKey, last, lastArgs),
 	}
 
 	if readErr != nil {
-		payload.ApplyNote = fmt.Sprintf("The active power plan could not be read: %v", readErr)
+		payload.ApplyNote = i18n.T(lang, "profiles.apply.error",
+			i18n.Args("err", readErr.Error()))
 		payload.CanApply = false
 	} else {
-		payload.ApplyNote = "Profiles switch the Windows power plan. This is a supported, " +
-			"instantly reversible setting and needs no administrator rights. Nothing else " +
-			"is changed: no services are stopped, no registry keys are edited, and no " +
-			"security feature is touched."
+		payload.ApplyNote = i18n.T(lang, "profiles.apply.note", nil)
 	}
 
 	// Baseline: what the plan was before DroidScope first changed it.
@@ -185,21 +202,21 @@ func (m *ProfileManager) Payload() types.ProfilePayload {
 
 		profile := types.PerformanceProfile{
 			ID:          spec.ID,
-			Name:        spec.Name,
-			Description: spec.Description,
-			Warnings:    spec.Warnings,
+			Name:        localizedProfileText(lang, "profiles."+spec.ID+".name", spec.Name),
+			Description: localizedProfileText(lang, "profiles."+spec.ID+".description", spec.Description),
+			Warnings:    localizedWarnings(lang, spec),
 			Applies:     readErr == nil,
 			Active:      active,
 		}
 
 		option := types.ProfileOption{
 			Key:       "power-plan",
-			Label:     "Windows power plan",
+			Label:     i18n.T(lang, "profiles.option.powerPlan", nil),
 			Current:   scheme.Name,
 			Target:    state.Name,
 			Changes:   !active,
 			Supported: readErr == nil,
-			Note:      spec.Note,
+			Note:      localizedProfileText(lang, "profiles."+spec.ID+".note", spec.Note),
 		}
 
 		switch {
@@ -210,12 +227,12 @@ func (m *ProfileManager) Payload() types.ProfilePayload {
 			// Windows 11 hides High performance and Power saver on many machines.
 			// They can be restored from the built-in template, which is what
 			// Apply does; say so instead of claiming the profile is broken.
-			option.Target = state.Name + " (available to enable)"
-			option.Note = fmt.Sprintf(
-				"This device does not currently list the %s plan. Applying this profile "+
-					"enables it from the built-in Windows template first.", state.Name)
+			option.Target = i18n.T(lang, "profiles.option.targetUnavailable",
+				i18n.Args("plan", state.Name))
+			option.Note = i18n.T(lang, "profiles.option.note.missing",
+				i18n.Args("plan", state.Name))
 			profile.Warnings = append(profile.Warnings,
-				fmt.Sprintf("%s is not listed by Windows right now; applying will enable it.", state.Name))
+				i18n.T(lang, "profiles.option.warning.missing", i18n.Args("plan", state.Name)))
 		}
 
 		profile.Options = []types.ProfileOption{option}
@@ -225,13 +242,52 @@ func (m *ProfileManager) Payload() types.ProfilePayload {
 	return payload
 }
 
-// Apply switches to a profile's plan, recording the previous plan the first
-// time so Restore can undo it.
+// localizedProfileText translates prose that already exists in English in the
+// profile definitions. The definition stays the English source of truth, so the
+// English page cannot drift from it, and the catalog supplies every other
+// language.
+func localizedProfileText(lang i18n.Lang, key, english string) string {
+	return localizedText(lang, key, english, nil)
+}
+
+// localizedWarnings translates a profile's warnings by position. A profile that
+// gains a warning therefore cannot lose its text: an untranslated entry falls
+// back to the English sentence in the definition.
+func localizedWarnings(lang i18n.Lang, spec profileSpec) []string {
+	warnings := make([]string, len(spec.Warnings))
+	for index, warning := range spec.Warnings {
+		key := "profiles." + spec.ID + ".warning" + i18n.Num(index+1)
+		warnings[index] = localizedProfileText(lang, key, warning)
+	}
+	return warnings
+}
+
+// localizedText returns the translation of key when there is one to make, and
+// the English sentence otherwise. The English text is never rebuilt from the
+// catalog: what was already recorded is what the English interface, the API and
+// the PDF report keep showing.
+func localizedText(lang i18n.Lang, key, english string, args i18n.P) string {
+	if lang == i18n.EN || key == "" {
+		return english
+	}
+	return i18n.T(lang, key, args)
+}
+
+// Apply switches to a profile's plan in English, recording the previous plan the
+// first time so Restore can undo it.
 func (m *ProfileManager) Apply(profileID string) types.ProfilePayload {
+	return m.ApplyLang(profileID, i18n.EN)
+}
+
+// ApplyLang switches to a profile's plan and reports the outcome in the
+// requested language, recording the previous plan the first time so Restore can
+// undo it. The recorded result itself stays English, so an interface setting can
+// never change what was written down.
+func (m *ProfileManager) ApplyLang(profileID string, lang i18n.Lang) types.ProfilePayload {
 	m.mu.Lock()
 	if m.applying {
 		m.mu.Unlock()
-		return m.Payload()
+		return m.PayloadLang(lang)
 	}
 	m.applying = true
 	m.mu.Unlock()
@@ -252,14 +308,15 @@ func (m *ProfileManager) Apply(profileID string) types.ProfilePayload {
 	}
 
 	if spec == nil {
-		m.setLast(fmt.Sprintf("Unknown profile %q.", profileID))
-		return m.Payload()
+		m.setLast("profiles.result.unknownProfile",
+			i18n.Args("name", fmt.Sprintf("%q", profileID)))
+		return m.PayloadLang(lang)
 	}
 
 	current, err := winapi.ActivePowerScheme()
 	if err != nil {
-		m.setLast(fmt.Sprintf("Could not read the current power plan: %v", err))
-		return m.Payload()
+		m.setLast("profiles.result.readFailed", i18n.Args("err", err.Error()))
+		return m.PayloadLang(lang)
 	}
 
 	// Remember the original plan once, so Restore always returns to the state
@@ -273,32 +330,33 @@ func (m *ProfileManager) Apply(profileID string) types.ProfilePayload {
 	name := spec.Schemes[0].Name
 	template := winapi.TemplateForName(name)
 	if template == "" {
-		m.setLast(fmt.Sprintf("%s has no plan template, so it cannot be applied.", spec.Name))
-		return m.Payload()
+		m.setLast("profiles.result.noTemplate", i18n.Args("profile", spec.Name))
+		return m.PayloadLang(lang)
 	}
 
 	// Enabling a hidden plan is a one-time change to the user's machine, so it
 	// happens here rather than while the page is merely being rendered.
 	plan, err := winapi.EnsurePowerScheme(name, template)
 	if err != nil {
-		m.setLast(fmt.Sprintf("Could not enable the %s plan: %v", name, err))
-		return m.Payload()
+		m.setLast("profiles.result.enableFailed", i18n.Args("plan", name, "err", err.Error()))
+		return m.PayloadLang(lang)
 	}
 
 	if equalFold(current.ID, plan.ID) {
-		m.setLast(fmt.Sprintf("%s is already active (%s).", spec.Name, plan.Name))
+		m.setLast("profiles.result.alreadyActive",
+			i18n.Args("profile", spec.Name, "plan", plan.Name))
 		m.Refresh()
-		return m.Payload()
+		return m.PayloadLang(lang)
 	}
 
 	if err := winapi.SetPowerScheme(plan.ID); err != nil {
-		m.setLast(fmt.Sprintf("Windows refused the change: %v", err))
-		return m.Payload()
+		m.setLast("profiles.result.refused", i18n.Args("err", err.Error()))
+		return m.PayloadLang(lang)
 	}
 
-	m.setLast(fmt.Sprintf("Applied %s — power plan is now %s.", spec.Name, plan.Name))
+	m.setLast("profiles.result.applied", i18n.Args("profile", spec.Name, "plan", plan.Name))
 	m.Refresh()
-	return m.Payload()
+	return m.PayloadLang(lang)
 }
 
 // planState describes what a profile would do, without changing anything.
@@ -320,12 +378,19 @@ func resolvePlan(spec profileSpec) planState {
 	return planState{Installed: found, Plan: plan, Name: target.Name}
 }
 
-// Restore returns to the plan recorded before the first profile change.
+// Restore returns to the plan recorded before the first profile change, in
+// English.
 func (m *ProfileManager) Restore() types.ProfilePayload {
+	return m.RestoreLang(i18n.EN)
+}
+
+// RestoreLang returns to the plan recorded before the first profile change and
+// reports the outcome in the requested language.
+func (m *ProfileManager) RestoreLang(lang i18n.Lang) types.ProfilePayload {
 	m.mu.Lock()
 	if m.applying {
 		m.mu.Unlock()
-		return m.Payload()
+		return m.PayloadLang(lang)
 	}
 	m.applying = true
 	m.mu.Unlock()
@@ -337,40 +402,54 @@ func (m *ProfileManager) Restore() types.ProfilePayload {
 	}()
 
 	if m.store == nil {
-		m.setLast("No previous plan was recorded.")
-		return m.Payload()
+		m.setLast("profiles.result.noBaseline", nil)
+		return m.PayloadLang(lang)
 	}
 
 	baseline, ok := m.store.Setting(baselineKey)
 	if !ok || baseline == "" {
-		m.setLast("No previous plan was recorded, so there is nothing to restore.")
-		return m.Payload()
+		m.setLast("profiles.result.nothingToRestore", nil)
+		return m.PayloadLang(lang)
 	}
 
 	if err := winapi.SetPowerScheme(baseline); err != nil {
-		m.setLast(fmt.Sprintf("Windows refused the restore: %v", err))
-		return m.Payload()
+		m.setLast("profiles.result.restoreRefused", i18n.Args("err", err.Error()))
+		return m.PayloadLang(lang)
 	}
 
 	name := winapi.PowerSchemeName(baseline)
-	m.setLast(fmt.Sprintf("Restored the original power plan (%s).", name))
+	m.setLast("profiles.result.restored", i18n.Args("plan", name))
 	m.Refresh()
-	return m.Payload()
+	return m.PayloadLang(lang)
 }
 
 // ForgetBaseline clears the saved plan after the user accepts the current one
-// as their new baseline.
+// as their new baseline. The page it returns is English.
 func (m *ProfileManager) ForgetBaseline() types.ProfilePayload {
+	return m.ForgetBaselineLang(i18n.EN)
+}
+
+// ForgetBaselineLang clears the saved plan and reports the outcome in the
+// requested language.
+func (m *ProfileManager) ForgetBaselineLang(lang i18n.Lang) types.ProfilePayload {
 	if m.store != nil {
 		_ = m.store.SetSetting(baselineKey, "")
 	}
-	m.setLast("Baseline cleared; the current plan is now the reference.")
-	return m.Payload()
+	m.setLast("profiles.result.baselineCleared", nil)
+	return m.PayloadLang(lang)
 }
 
-func (m *ProfileManager) setLast(message string) {
+// setLast records the outcome of the last action in English, together with the
+// message id and values that produced it. The English sentence is what the API
+// and the PDF report have always returned and is kept verbatim; the id lets a
+// later read render the same result in the language the user picked.
+func (m *ProfileManager) setLast(key string, args i18n.P) {
+	message := i18n.T(i18n.EN, key, args)
+
 	m.mu.Lock()
 	m.last = message
+	m.lastKey = key
+	m.lastArgs = args
 	m.mu.Unlock()
 }
 

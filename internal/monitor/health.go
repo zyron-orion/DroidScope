@@ -1,9 +1,9 @@
 package monitor
 
 import (
-	"fmt"
 	"sort"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 )
 
@@ -24,18 +24,29 @@ const (
 // listed as a factor. A category with no usable data is marked unavailable and
 // its weight moves to the others, so a machine without a temperature sensor is
 // not punished for it.
+//
+// This is the English entry point. The interface calls ScoreHealthLang with the
+// language the user chose; staying English by default keeps the stored report
+// and the PDF independent of an interface setting.
 func ScoreHealth(input Input, history []types.HealthPoint) types.HealthReport {
+	return ScoreHealthLang(input, history, i18n.EN)
+}
+
+// ScoreHealthLang scores the machine and writes the explanation in lang. The
+// numbers, weights and grade cutoffs are identical in every language; only the
+// sentences around them are looked up in the catalog.
+func ScoreHealthLang(input Input, history []types.HealthPoint, lang i18n.Lang) types.HealthReport {
 	report := types.HealthReport{
 		At:         input.At.Unix(),
 		Categories: []types.HealthCategory{},
 		History:    history,
 	}
 
-	cpuCategory := healthCPU(input)
-	memoryCategory := healthMemory(input)
-	storageCategory := healthStorage(input)
-	thermalCategory := healthThermal(input)
-	stabilityCategory := healthStability(input)
+	cpuCategory := healthCPU(input, lang)
+	memoryCategory := healthMemory(input, lang)
+	storageCategory := healthStorage(input, lang)
+	thermalCategory := healthThermal(input, lang)
+	stabilityCategory := healthStability(input, lang)
 
 	report.Categories = []types.HealthCategory{
 		cpuCategory, memoryCategory, storageCategory, thermalCategory, stabilityCategory,
@@ -61,14 +72,16 @@ func ScoreHealth(input Input, history []types.HealthPoint) types.HealthReport {
 	if totalWeight == 0 {
 		report.Score = 0
 		report.Grade = "Unavailable"
-		report.GradeNote = "No measurements were available to score."
+		report.GradeNote = i18n.T(lang, "health.grade.unavailable", nil)
 		report.Confidence = "none"
 		return report
 	}
 
 	score := weighted / totalWeight
 	report.Score = int(clamp(float64(int(score+0.5)), 0, 100))
-	report.Grade, report.GradeNote = gradeFor(report.Score)
+	grade, noteKey := gradeFor(report.Score)
+	report.Grade = grade
+	report.GradeNote = i18n.T(lang, noteKey, nil)
 
 	// Confidence reflects how much of the picture was measurable.
 	coverage := float64(available) / float64(len(report.Categories))
@@ -107,45 +120,50 @@ func ScoreHealth(input Input, history []types.HealthPoint) types.HealthReport {
 		if index >= 6 {
 			break
 		}
-		report.TopIssues = append(report.TopIssues, fmt.Sprintf("%s: %s", item.category, item.factor))
+		report.TopIssues = append(report.TopIssues, i18n.T(lang, "health.issue.withCategory",
+			i18n.Args("category", item.category, "factor", item.factor)))
 	}
 
 	if len(report.TopIssues) == 0 {
-		report.TopIssues = []string{"No deductions: every measured category scored full marks."}
+		report.TopIssues = []string{i18n.T(lang, "health.issue.none", nil)}
 	}
 
-	report.Advice = healthAdvice(report.Categories)
+	report.Advice = healthAdvice(report.Categories, lang)
 	return report
 }
 
+// gradeFor returns the grade identifier for a score together with the catalog
+// key of the note that explains it. The two stay in the same switch because a
+// cutoff and its explanation are one decision; the interface translates the
+// grade identifier itself.
 func gradeFor(score int) (string, string) {
 	switch {
 	case score >= 90:
-		return "Excellent", "The system is healthy. Every measured category is near its best."
+		return "Excellent", "health.grade.excellent"
 	case score >= 75:
-		return "Good", "The system is in good shape with a few minor deductions."
+		return "Good", "health.grade.good"
 	case score >= 60:
-		return "Fair", "Several categories are under pressure. The advice below addresses them."
+		return "Fair", "health.grade.fair"
 	case score >= 40:
-		return "Poor", "Multiple categories are constrained. Performance is affected now."
+		return "Poor", "health.grade.poor"
 	default:
-		return "Critical", "The system is under severe pressure. Address the top issues first."
+		return "Critical", "health.grade.critical"
 	}
 }
 
-func healthCPU(input Input) types.HealthCategory {
+func healthCPU(input Input, lang i18n.Lang) types.HealthCategory {
 	cpu := input.Overview.CPU
 	average, samples := averageCPU(input.History)
 
 	category := types.HealthCategory{
 		Key:       "cpu",
-		Label:     "Processor",
+		Label:     i18n.T(lang, "health.cpu.label", nil),
 		Weight:    weightHealthCPU,
 		Available: samples > 0,
 	}
 
 	if samples == 0 {
-		category.Detail = "No samples collected yet."
+		category.Detail = i18n.T(lang, "health.cpu.detailNoSamples", nil)
 		return category
 	}
 
@@ -155,7 +173,8 @@ func healthCPU(input Input) types.HealthCategory {
 	if average > 70 {
 		score -= (average - 70) / 30 * 45
 		category.Factors = append(category.Factors,
-			fmt.Sprintf("Average utilisation %.0f%%", average))
+			i18n.T(lang, "health.cpu.factor1",
+				i18n.Args("pct", i18n.Fixed(average, 0))))
 	}
 
 	queuePerCore := 0.0
@@ -165,28 +184,29 @@ func healthCPU(input Input) types.HealthCategory {
 	if queuePerCore > 0.5 {
 		score -= clamp(queuePerCore*30, 0, 30)
 		category.Factors = append(category.Factors,
-			fmt.Sprintf("%.1f threads waiting per logical processor", queuePerCore))
+			i18n.T(lang, "health.cpu.factor2",
+				i18n.Args("threads", i18n.Fixed(queuePerCore, 1))))
 	}
 
 	category.Score = int(clamp(score, 0, 100))
-	category.Detail = fmt.Sprintf("Averaged %.0f%% utilisation over %d samples with %.1f queued threads.",
-		average, samples, cpu.QueueLength)
+	category.Detail = i18n.T(lang, "health.cpu.detail", i18n.Args(
+		"pct", i18n.Fixed(average, 0), "n", samples, "queued", i18n.Fixed(cpu.QueueLength, 1)))
 	return category
 }
 
-func healthMemory(input Input) types.HealthCategory {
+func healthMemory(input Input, lang i18n.Lang) types.HealthCategory {
 	memory := input.Overview.Memory
 	average, samples := averageMemory(input.History)
 
 	category := types.HealthCategory{
 		Key:       "memory",
-		Label:     "Memory",
+		Label:     i18n.T(lang, "health.memory.label", nil),
 		Weight:    weightHealthMemory,
 		Available: samples > 0 && memory.Total > 0,
 	}
 
 	if !category.Available {
-		category.Detail = "No memory samples yet."
+		category.Detail = i18n.T(lang, "health.memory.detailNoSamples", nil)
 		return category
 	}
 
@@ -194,7 +214,8 @@ func healthMemory(input Input) types.HealthCategory {
 	if average > 75 {
 		score -= (average - 75) / 25 * 55
 		category.Factors = append(category.Factors,
-			fmt.Sprintf("Average memory use %.0f%%", average))
+			i18n.T(lang, "health.memory.factor1",
+				i18n.Args("pct", i18n.Fixed(average, 0))))
 	}
 
 	if memory.CommitLimit > 0 {
@@ -202,27 +223,30 @@ func healthMemory(input Input) types.HealthCategory {
 		if commitRatio > 85 {
 			score -= (commitRatio - 85) / 15 * 25
 			category.Factors = append(category.Factors,
-				fmt.Sprintf("Commit charge %.0f%% of the limit", commitRatio))
+				i18n.T(lang, "health.memory.factor2",
+					i18n.Args("pct", i18n.Fixed(commitRatio, 0))))
 		}
 	}
 
 	category.Score = int(clamp(score, 0, 100))
-	category.Detail = fmt.Sprintf("%.1f GB of %.1f GB in use, averaged %.0f%%.",
-		toGB(memory.Used), toGB(memory.Total), average)
+	category.Detail = i18n.T(lang, "health.memory.detail", i18n.Args(
+		"used", i18n.Fixed(toGB(memory.Used), 1),
+		"total", i18n.Fixed(toGB(memory.Total), 1),
+		"pct", i18n.Fixed(average, 0)))
 	return category
 }
 
-func healthStorage(input Input) types.HealthCategory {
+func healthStorage(input Input, lang i18n.Lang) types.HealthCategory {
 	storage := input.Overview.Storage
 
 	category := types.HealthCategory{
 		Key:    "storage",
-		Label:  "Storage",
+		Label:  i18n.T(lang, "health.storage.label", nil),
 		Weight: weightHealthStorage,
 	}
 
 	if len(storage.Drives) == 0 {
-		category.Detail = "No volumes reported."
+		category.Detail = i18n.T(lang, "health.storage.detailNoVolumes", nil)
 		return category
 	}
 	category.Available = true
@@ -245,14 +269,16 @@ func healthStorage(input Input) types.HealthCategory {
 			penalty := (usedPercent - 85) / 15 * 40 * penaltyScale
 			score -= penalty
 			category.Factors = append(category.Factors,
-				fmt.Sprintf("%s is %.0f%% full", drive.Mount, usedPercent))
+				i18n.T(lang, "health.storage.factor1", i18n.Args(
+					"mount", drive.Mount, "pct", i18n.Fixed(usedPercent, 0))))
 		}
 
 		health := drive.Health
 		if health != "" && health != "Healthy" && health != "Unknown" {
 			score -= 45 * penaltyScale
 			category.Factors = append(category.Factors,
-				fmt.Sprintf("%s reports %s health", drive.Mount, health))
+				i18n.T(lang, "health.storage.factor2", i18n.Args(
+					"mount", drive.Mount, "health", health)))
 		}
 	}
 
@@ -260,29 +286,30 @@ func healthStorage(input Input) types.HealthCategory {
 	if diskSamples > 0 && averageDiskBusy > 60 {
 		score -= (averageDiskBusy - 60) / 40 * 20
 		category.Factors = append(category.Factors,
-			fmt.Sprintf("Disk busy %.0f%% of the time", averageDiskBusy))
+			i18n.T(lang, "health.storage.factor3",
+				i18n.Args("pct", i18n.Fixed(averageDiskBusy, 0))))
 	}
 
 	category.Score = int(clamp(score, 0, 100))
-	category.Detail = fmt.Sprintf("%d volume(s), %.0f%% used overall.",
-		len(storage.Drives), storage.UsedPercent)
+	category.Detail = i18n.T(lang, "health.storage.detail", i18n.Args(
+		"n", len(storage.Drives), "pct", i18n.Fixed(storage.UsedPercent, 0)))
 	return category
 }
 
-func healthThermal(input Input) types.HealthCategory {
+func healthThermal(input Input, lang i18n.Lang) types.HealthCategory {
 	thermal := input.Thermal
 
 	category := types.HealthCategory{
 		Key:    "thermal",
-		Label:  "Thermal",
+		Label:  i18n.T(lang, "health.thermal.label", nil),
 		Weight: weightHealthThermal,
 	}
 
 	// No sensor means no score, not a zero. This is the category most likely to
 	// be unavailable, and faking it would make every desktop look broken.
 	if thermal.CPUTemp == nil && thermal.PeakTemp == nil {
-		category.Detail = "No temperature sensor responded, so thermal health is not scored."
-		category.Factors = []string{"Thermal state unavailable on this device"}
+		category.Detail = i18n.T(lang, "health.thermal.detailNoSensor", nil)
+		category.Factors = []string{i18n.T(lang, "health.thermal.factorNoSensor", nil)}
 		return category
 	}
 
@@ -293,35 +320,43 @@ func healthThermal(input Input) types.HealthCategory {
 	switch {
 	case temp >= 95:
 		score = 15
-		category.Factors = append(category.Factors, fmt.Sprintf("Temperature %.0f°C is critical", temp))
+		category.Factors = append(category.Factors,
+			i18n.T(lang, "health.thermal.factor1",
+				i18n.Args("temp", i18n.Fixed(temp, 0))))
 	case temp >= 88:
 		score = 55 - (temp-88)/7*25
-		category.Factors = append(category.Factors, fmt.Sprintf("Temperature %.0f°C is high", temp))
+		category.Factors = append(category.Factors,
+			i18n.T(lang, "health.thermal.factor2",
+				i18n.Args("temp", i18n.Fixed(temp, 0))))
 	case temp >= 80:
 		score = 80 - (temp-80)/8*25
-		category.Factors = append(category.Factors, fmt.Sprintf("Temperature %.0f°C is warm", temp))
+		category.Factors = append(category.Factors,
+			i18n.T(lang, "health.thermal.factor3",
+				i18n.Args("temp", i18n.Fixed(temp, 0))))
 	}
 
 	if thermal.Throttling {
 		score -= 25
-		category.Factors = append(category.Factors, "The processor is throttling")
+		category.Factors = append(category.Factors,
+			i18n.T(lang, "health.thermal.factor4", nil))
 	}
 
 	category.Score = int(clamp(score, 0, 100))
-	category.Detail = fmt.Sprintf("%.0f°C measured, pressure %s.", temp, thermal.Pressure)
+	category.Detail = i18n.T(lang, "health.thermal.detail", i18n.Args(
+		"temp", i18n.Fixed(temp, 0), "pressure", thermal.Pressure))
 	return category
 }
 
-func healthStability(input Input) types.HealthCategory {
+func healthStability(input Input, lang i18n.Lang) types.HealthCategory {
 	category := types.HealthCategory{
 		Key:    "stability",
-		Label:  "Stability",
+		Label:  i18n.T(lang, "health.stability.label", nil),
 		Weight: weightHealthStability,
 	}
 
 	processes := len(input.Processes)
 	if processes == 0 {
-		category.Detail = "No process data."
+		category.Detail = i18n.T(lang, "health.stability.detailNoProcesses", nil)
 		return category
 	}
 	category.Available = true
@@ -339,7 +374,8 @@ func healthStability(input Input) types.HealthCategory {
 	if highConfidenceLeaks > 0 {
 		score -= float64(highConfidenceLeaks) * 12
 		category.Factors = append(category.Factors,
-			fmt.Sprintf("%d process(es) show steady memory growth", highConfidenceLeaks))
+			i18n.T(lang, "health.stability.factor1",
+				i18n.Args("n", highConfidenceLeaks)))
 	}
 
 	runawayHandles := 0
@@ -351,7 +387,8 @@ func healthStability(input Input) types.HealthCategory {
 	if runawayHandles > 0 {
 		score -= float64(runawayHandles) * 10
 		category.Factors = append(category.Factors,
-			fmt.Sprintf("%d process(es) hold an extreme number of handles", runawayHandles))
+			i18n.T(lang, "health.stability.factor2",
+				i18n.Args("n", runawayHandles)))
 	}
 
 	// Long uptime is a mild deduction: it is a maintenance signal, not a fault.
@@ -360,7 +397,8 @@ func healthStability(input Input) types.HealthCategory {
 		penalty := clamp((uptimeDays-14)/30*10, 0, 10)
 		score -= penalty
 		category.Factors = append(category.Factors,
-			fmt.Sprintf("Uptime of %.0f days without a restart", uptimeDays))
+			i18n.T(lang, "health.stability.factor3",
+				i18n.Args("days", i18n.Fixed(uptimeDays, 0))))
 	}
 
 	// Collector errors mean part of the picture is missing, which is a real
@@ -368,15 +406,17 @@ func healthStability(input Input) types.HealthCategory {
 	if len(input.Overview.Errors) > 0 {
 		score -= clamp(float64(len(input.Overview.Errors))*3, 0, 12)
 		category.Factors = append(category.Factors,
-			fmt.Sprintf("%d data source(s) unavailable", len(input.Overview.Errors)))
+			i18n.T(lang, "health.stability.factor4",
+				i18n.Args("n", len(input.Overview.Errors))))
 	}
 
 	category.Score = int(clamp(score, 0, 100))
-	category.Detail = fmt.Sprintf("%d processes running, no crash history available.", processes)
+	category.Detail = i18n.T(lang, "health.stability.detail",
+		i18n.Args("n", processes))
 	return category
 }
 
-func healthAdvice(categories []types.HealthCategory) []string {
+func healthAdvice(categories []types.HealthCategory, lang i18n.Lang) []string {
 	var advice []string
 
 	for _, category := range categories {
@@ -386,25 +426,20 @@ func healthAdvice(categories []types.HealthCategory) []string {
 
 		switch category.Key {
 		case "cpu":
-			advice = append(advice,
-				"Sort the Process Manager by CPU and close the top consumer if it is not needed.")
+			advice = append(advice, i18n.T(lang, "health.advice.cpu", nil))
 		case "memory":
-			advice = append(advice,
-				"Close the largest applications; if memory is always this full, add RAM.")
+			advice = append(advice, i18n.T(lang, "health.advice.memory", nil))
 		case "storage":
-			advice = append(advice,
-				"Free space on the fullest drive — aim for 10-15% free on the system volume.")
+			advice = append(advice, i18n.T(lang, "health.advice.storage", nil))
 		case "thermal":
-			advice = append(advice,
-				"Clear the vents and confirm the fans spin. Sustained heat costs clock speed.")
+			advice = append(advice, i18n.T(lang, "health.advice.thermal", nil))
 		case "stability":
-			advice = append(advice,
-				"Restart the machine and any application flagged for steady memory growth.")
+			advice = append(advice, i18n.T(lang, "health.advice.stability", nil))
 		}
 	}
 
 	if len(advice) == 0 {
-		advice = append(advice, "No action needed: every measured category scored 80 or above.")
+		advice = append(advice, i18n.T(lang, "health.advice.none", nil))
 	}
 	return advice
 }

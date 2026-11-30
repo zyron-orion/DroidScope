@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/monitor"
 	"droidscope/internal/report"
 	"droidscope/internal/store"
@@ -27,12 +28,32 @@ type App struct {
 
 	reportMu   sync.Mutex
 	lastReport types.ReportResult
+
+	// lang is the interface language the user picked. The engines render every
+	// supported language ahead of time; this only selects which rendering the
+	// bound methods return, so no call has to carry it.
+	lang atomic.Value
 }
 
 func NewApp(version string, build string, elevated bool) *App {
-	return &App{
+	app := &App{
 		sampler: monitor.NewSampler(version, build, elevated),
 	}
+	app.lang.Store(i18n.EN)
+	return app
+}
+
+// SetLanguage selects the language the engines' prose is returned in. It is a
+// display setting only: stored findings and the PDF report stay English.
+func (a *App) SetLanguage(lang string) {
+	a.lang.Store(i18n.Normalize(lang))
+}
+
+func (a *App) language() string {
+	if value, ok := a.lang.Load().(i18n.Lang); ok {
+		return string(value)
+	}
+	return string(i18n.EN)
 }
 
 // startup runs before the window is shown. Priming every collector takes about
@@ -52,7 +73,7 @@ func (a *App) startup(ctx context.Context) {
 	a.startOnce.Do(func() {
 		go func() {
 			if st, err := store.Open(); err != nil {
-				a.storeErr = fmt.Sprintf("History storage is unavailable: %v", err)
+				a.storeErr = err.Error()
 			} else {
 				a.store = st
 				a.sampler.AttachStore(st)
@@ -98,17 +119,17 @@ func (a *App) GetTraffic(rangeID string) []types.NetworkPoint {
 
 // GetHardware returns the cached specification sheet.
 func (a *App) GetHardware() types.HardwareInfo {
-	return a.sampler.Hardware()
+	return a.sampler.Hardware(a.language())
 }
 
 // KillProcess terminates a process by PID. The returned string is empty on
 // success and holds a display-ready message on failure.
 func (a *App) KillProcess(pid int32) string {
 	if pid <= 0 {
-		return "Invalid process identifier."
+		return i18n.T(i18n.Normalize(a.language()), "app.invalidPid", nil)
 	}
 
-	if err := a.sampler.KillProcess(pid); err != nil {
+	if err := a.sampler.KillProcess(pid, a.language()); err != nil {
 		return err.Error()
 	}
 	return ""
@@ -123,7 +144,7 @@ func (a *App) GetAppInfo() types.AppInfo {
 
 // GetDiagnosis runs the rule engine over the current sample.
 func (a *App) GetDiagnosis() types.Diagnosis {
-	return a.sampler.Diagnosis()
+	return a.sampler.Diagnosis(a.language())
 }
 
 // ─── 2. Performance Timeline ───────────────────────────────────────────────
@@ -135,7 +156,7 @@ func (a *App) GetTimeline(rangeID string) []types.TimelinePoint {
 
 // GetTimelineStats describes what history is stored and where.
 func (a *App) GetTimelineStats() types.TimelineStats {
-	return a.sampler.TimelineStats()
+	return a.sampler.TimelineStats(a.language())
 }
 
 // ClearHistory deletes every stored sample and profile.
@@ -150,69 +171,69 @@ func (a *App) ClearHistory() string {
 
 // GetAppFingerprints returns the per-application resource profiles.
 func (a *App) GetAppFingerprints() types.AppFingerprintPayload {
-	return a.sampler.Fingerprints()
+	return a.sampler.Fingerprints(a.language())
 }
 
 // ─── 4. Thermal Intelligence ───────────────────────────────────────────────
 
 // GetThermal returns the thermal state and the probe log.
 func (a *App) GetThermal() types.ThermalState {
-	return a.sampler.Thermal()
+	return a.sampler.Thermal(a.language())
 }
 
 // ─── 5. Network Detective ──────────────────────────────────────────────────
 
 // GetNetworkDetail returns per-process attribution and the socket table.
 func (a *App) GetNetworkDetail() types.NetworkDetectivePayload {
-	return a.sampler.NetworkDetail()
+	return a.sampler.NetworkDetail(a.language())
 }
 
 // ─── 6. Bottleneck Detector ────────────────────────────────────────────────
 
 // GetBottleneck returns the current bottleneck verdict.
 func (a *App) GetBottleneck() types.BottleneckVerdict {
-	return a.sampler.Bottleneck()
+	return a.sampler.Bottleneck(a.language())
 }
 
 // ─── 7. Resource Leak Watcher ──────────────────────────────────────────────
 
 // GetLeaks returns the leak analysis.
 func (a *App) GetLeaks() types.LeakReport {
-	return a.sampler.Leaks()
+	return a.sampler.Leaks(a.language())
 }
 
 // SetLeakTracking turns leak tracking on or off.
 func (a *App) SetLeakTracking(enabled bool) types.LeakReport {
-	return a.sampler.SetLeakTracking(enabled)
+	return a.sampler.SetLeakTracking(enabled, a.language())
 }
 
 // SetLeakThreshold sets the alert threshold in megabytes.
 func (a *App) SetLeakThreshold(mb float64) types.LeakReport {
-	return a.sampler.SetLeakThreshold(mb)
+	return a.sampler.SetLeakThreshold(mb, a.language())
 }
 
 // ─── 8. Smart Performance Profiles ─────────────────────────────────────────
 
 // GetProfiles returns the available profiles and the current power plan.
 func (a *App) GetProfiles() types.ProfilePayload {
-	return a.sampler.Profiles()
+	return a.sampler.Profiles(a.language())
 }
 
 // ApplyProfile switches Windows to the profile's power plan.
 func (a *App) ApplyProfile(id string) types.ProfilePayload {
-	return a.sampler.ApplyProfile(id)
+	return a.sampler.ApplyProfile(id, a.language())
 }
 
 // RestoreProfile returns to the plan recorded before any change.
 func (a *App) RestoreProfile() types.ProfilePayload {
-	return a.sampler.RestoreProfile()
+	return a.sampler.RestoreProfile(a.language())
 }
 
 // ─── 9. System Health Score ────────────────────────────────────────────────
 
 // GetHealth returns the scored health report.
 func (a *App) GetHealth() types.HealthReport {
-	return a.sampler.Health()
+	return a.sampler.Health(a.language())
 }
 
 // ─── 10. Diagnostic Report ─────────────────────────────────────────────────
@@ -235,19 +256,19 @@ func (a *App) GenerateReport(options types.ReportOptions, path string) types.Rep
 		Generated:  time.Now(),
 		App:        a.sampler.App(),
 		Overview:   a.sampler.Overview(),
-		Hardware:   a.sampler.Hardware(),
+		Hardware:   a.sampler.Hardware(string(i18n.EN)),
 		Processes:  a.sampler.Processes(),
-		Diagnosis:  a.sampler.Diagnosis(),
-		Bottleneck: a.sampler.Bottleneck(),
-		Health:     a.sampler.Health(),
-		Thermal:    a.sampler.Thermal(),
-		Network:    a.sampler.NetworkDetail(),
-		Apps:       a.sampler.Fingerprints().Apps,
+		Diagnosis:  a.sampler.Diagnosis(string(i18n.EN)),
+		Bottleneck: a.sampler.Bottleneck(string(i18n.EN)),
+		Health:     a.sampler.Health(string(i18n.EN)),
+		Thermal:    a.sampler.Thermal(string(i18n.EN)),
+		Network:    a.sampler.NetworkDetail(string(i18n.EN)),
+		Apps:       a.sampler.Fingerprints(string(i18n.EN)).Apps,
 		Timeline:   a.sampler.Timeline("24h"),
-		Leaks:      a.sampler.Leaks(),
+		Leaks:      a.sampler.Leaks(string(i18n.EN)),
 	}
 
-	stats := a.sampler.StorageStats()
+	stats := a.sampler.StorageStats(string(i18n.EN))
 	data.StorePath = stats.Path
 	data.StoreSize = stats.SizeBytes
 	data.SampleCount = stats.SampleCount
@@ -309,9 +330,10 @@ func (a *App) GetSelfUsage() types.SelfUsage {
 
 // GetStorageStats returns database statistics.
 func (a *App) GetStorageStats() store.Stats {
-	stats := a.sampler.StorageStats()
+	stats := a.sampler.StorageStats(a.language())
 	if stats.Path == "" && a.storeErr != "" {
-		stats.LastError = a.storeErr
+		stats.LastError = i18n.T(i18n.Normalize(a.language()), "storage.unavailable",
+			i18n.Args("detail", a.storeErr))
 	}
 	return stats
 }

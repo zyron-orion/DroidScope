@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 )
 
@@ -26,7 +27,7 @@ type Input struct {
 type rule struct {
 	id     string
 	source string
-	check  func(Input) []types.Finding
+	check  func(Input, i18n.Lang) []types.Finding
 }
 
 // detective runs every rule and turns the results into one diagnosis.
@@ -38,15 +39,22 @@ func newDetective() *detective {
 	return &detective{rules: allRules()}
 }
 
-// Diagnose evaluates every rule. The result carries the count of rules that
+// Diagnose evaluates every rule in English. The interface calls DiagnoseLang
+// with the language the user chose; staying English by default keeps the stored
+// findings and the PDF report independent of an interface setting.
+func (d *detective) Diagnose(input Input) types.Diagnosis {
+	return d.DiagnoseLang(input, i18n.EN)
+}
+
+// DiagnoseLang evaluates every rule. The result carries the count of rules that
 // were actually applicable, so "nothing found" is distinguishable from
 // "nothing checked".
-func (d *detective) Diagnose(input Input) types.Diagnosis {
+func (d *detective) DiagnoseLang(input Input, lang i18n.Lang) types.Diagnosis {
 	var findings []types.Finding
 	fired := 0
 
 	for _, r := range d.rules {
-		produced := r.check(input)
+		produced := r.check(input, lang)
 		if len(produced) > 0 {
 			fired++
 			for index := range produced {
@@ -74,7 +82,7 @@ func (d *detective) Diagnose(input Input) types.Diagnosis {
 		Healthy:    len(findings) == 0,
 	}
 
-	diagnosis.Headline, diagnosis.Summary = summarise(findings, input)
+	diagnosis.Headline, diagnosis.Summary = summarise(findings, input, lang)
 	return diagnosis
 }
 
@@ -99,12 +107,10 @@ func sortFindings(findings []types.Finding) {
 }
 
 // summarise writes the one-line verdict at the top of the page.
-func summarise(findings []types.Finding, input Input) (string, string) {
+func summarise(findings []types.Finding, input Input, lang i18n.Lang) (string, string) {
 	if len(findings) == 0 {
-		return "No problems detected",
-			fmt.Sprintf("All %d checks passed on the current sample. "+
-				"Nothing was flagged in CPU, memory, storage, network or process behaviour.",
-				len(allRules()))
+		return i18n.T(lang, "detective.summary.clean", nil),
+			i18n.T(lang, "detective.summary.cleanDetail", i18n.Args("n", len(allRules())))
 	}
 
 	critical, warning := 0, 0
@@ -119,15 +125,19 @@ func summarise(findings []types.Finding, input Input) (string, string) {
 
 	headline := findings[0].Title
 	if critical > 0 {
-		headline = fmt.Sprintf("%s — and %d more issue(s)", findings[0].Title, len(findings)-1)
+		headline = i18n.T(lang, "detective.headline.critical", i18n.Args(
+			"title", findings[0].Title, "n", len(findings)-1))
 	} else if warning > 0 {
-		headline = fmt.Sprintf("%s — and %d more", findings[0].Title, len(findings)-1)
+		headline = i18n.T(lang, "detective.headline.more", i18n.Args(
+			"title", findings[0].Title, "n", len(findings)-1))
 	} else if len(findings) > 1 {
-		headline = fmt.Sprintf("%s — and %d more", findings[0].Title, len(findings)-1)
+		headline = i18n.T(lang, "detective.headline.more", i18n.Args(
+			"title", findings[0].Title, "n", len(findings)-1))
 	}
 
-	summary := fmt.Sprintf("%d check(s) flagged something: %d critical, %d warning, %d notice.",
-		len(findings), critical, warning, len(findings)-critical-warning)
+	summary := i18n.T(lang, "detective.summary.flagged", i18n.Args(
+		"n", len(findings), "critical", critical, "warning", warning,
+		"notice", len(findings)-critical-warning))
 
 	return headline, summary
 }
@@ -157,7 +167,7 @@ func allRules() []rule {
 	}
 }
 
-func ruleCPUSaturated(input Input) []types.Finding {
+func ruleCPUSaturated(input Input, lang i18n.Lang) []types.Finding {
 	cpu := input.Overview.CPU
 
 	// A single instantaneous reading is not evidence of a problem; require the
@@ -180,23 +190,24 @@ func ruleCPUSaturated(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: severity,
-		Title:    fmt.Sprintf("Processor is consistently busy (%.0f%% average)", average),
-		Detail: "The processor has been near its limit across the recent samples, not just " +
-			"at this instant. Sustained load at this level makes every interactive task " +
-			"wait for CPU time.",
+		Title: i18n.T(lang, "detective.cpu-saturated.title",
+			i18n.Args("pct", i18n.Fixed(average, 0))),
+		Detail: i18n.T(lang, "detective.cpu-saturated.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Average over the last %d samples: %.1f%%", samples, average),
-			fmt.Sprintf("Current reading: %.1f%%", cpu.Usage),
-			fmt.Sprintf("Processor queue length: %.1f threads", cpu.QueueLength),
-			fmt.Sprintf("Processes running: %d, threads: %d", cpu.ProcessCount, cpu.ThreadCount),
+			i18n.T(lang, "detective.cpu-saturated.ev.samples",
+				i18n.Args("n", samples, "avg", i18n.Fixed(average, 1))),
+			i18n.T(lang, "detective.cpu-saturated.ev.current",
+				i18n.Args("value", i18n.Fixed(cpu.Usage, 1))),
+			i18n.T(lang, "detective.cpu-saturated.ev.queue",
+				i18n.Args("q", i18n.Fixed(cpu.QueueLength, 1))),
+			i18n.T(lang, "detective.cpu-saturated.ev.processes",
+				i18n.Args("procs", cpu.ProcessCount, "threads", cpu.ThreadCount)),
 		},
-		Advice: "Open the Process Manager and sort by CPU to find what is responsible. " +
-			"Closing or pausing that application is the direct fix; a background indexer " +
-			"or an update will usually settle on its own.",
+		Advice: i18n.T(lang, "detective.cpu-saturated.advice", nil),
 	}}
 }
 
-func ruleCPUQueue(input Input) []types.Finding {
+func ruleCPUQueue(input Input, lang i18n.Lang) []types.Finding {
 	cpu := input.Overview.CPU
 	// The queue length is threads waiting for a core. Above roughly two per
 	// logical processor, work is stacking up faster than it drains.
@@ -210,23 +221,24 @@ func ruleCPUQueue(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: "warning",
-		Title:    fmt.Sprintf("Work is queuing for the processor (%.1f waiting threads)", cpu.QueueLength),
-		Detail: "More threads are ready to run than there are cores to run them, so " +
-			"everything waits its turn. This is what makes a machine feel sluggish even " +
-			"when the utilisation percentage looks moderate.",
+		Title: i18n.T(lang, "detective.cpu-queue.title",
+			i18n.Args("q", i18n.Fixed(cpu.QueueLength, 1))),
+		Detail: i18n.T(lang, "detective.cpu-queue.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Processor queue: %.1f threads", cpu.QueueLength),
-			fmt.Sprintf("Logical processors: %d", cpu.Threads),
-			fmt.Sprintf("Queue per logical processor: %.2f", cpu.QueueLength/float64(max(cpu.Threads, 1))),
-			fmt.Sprintf("Total threads in the system: %d", cpu.ThreadCount),
+			i18n.T(lang, "detective.cpu-queue.ev1",
+				i18n.Args("q", i18n.Fixed(cpu.QueueLength, 1))),
+			i18n.T(lang, "detective.cpu-queue.ev2",
+				i18n.Args("n", cpu.Threads)),
+			i18n.T(lang, "detective.cpu-queue.ev3",
+				i18n.Args("ratio", i18n.Fixed(cpu.QueueLength/float64(max(cpu.Threads, 1)), 2))),
+			i18n.T(lang, "detective.cpu-queue.ev4",
+				i18n.Args("n", cpu.ThreadCount)),
 		},
-		Advice: "Reduce the number of concurrent background tasks. If the queue stays high " +
-			"with low utilisation, look for applications polling in tight loops in the " +
-			"Process Manager.",
+		Advice: i18n.T(lang, "detective.cpu-queue.advice", nil),
 	}}
 }
 
-func ruleCPUSingleProcess(input Input) []types.Finding {
+func ruleCPUSingleProcess(input Input, lang i18n.Lang) []types.Finding {
 	if len(input.Processes) == 0 {
 		return nil
 	}
@@ -245,23 +257,25 @@ func ruleCPUSingleProcess(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: "notice",
-		Title:    fmt.Sprintf("%s is using %.0f%% of the processor", displayName(top.Name), top.CPU),
-		Detail: "One process accounts for most of the current processor load. This is " +
-			"normal during a build, a render or a game, and a problem when it is not " +
-			"something you started deliberately.",
+		Title: i18n.T(lang, "detective.cpu-single-process.title", i18n.Args(
+			"name", displayName(top.Name), "pct", i18n.Fixed(top.CPU, 0))),
+		Detail: i18n.T(lang, "detective.cpu-single-process.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Process: %s (PID %d)", top.Name, top.PID),
-			fmt.Sprintf("CPU share: %.1f%%", top.CPU),
-			fmt.Sprintf("Memory: %.1f MB", top.Memory),
-			fmt.Sprintf("Threads: %d", top.Threads),
+			i18n.T(lang, "detective.cpu-single-process.ev1", i18n.Args(
+				"name", top.Name, "pid", int(top.PID))),
+			i18n.T(lang, "detective.cpu-single-process.ev2",
+				i18n.Args("pct", i18n.Fixed(top.CPU, 1))),
+			i18n.T(lang, "detective.cpu-single-process.ev3",
+				i18n.Args("mb", i18n.Fixed(top.Memory, 1))),
+			i18n.T(lang, "detective.cpu-single-process.ev4",
+				i18n.Args("n", int(top.Threads))),
 		},
-		Advice: fmt.Sprintf("If %s should not be busy right now, end it from the Process "+
-			"Manager. If it is a browser, closing unused tabs usually brings it down.",
-			displayName(top.Name)),
+		Advice: i18n.T(lang, "detective.cpu-single-process.advice",
+			i18n.Args("name", displayName(top.Name))),
 	}}
 }
 
-func ruleMemoryPressure(input Input) []types.Finding {
+func ruleMemoryPressure(input Input, lang i18n.Lang) []types.Finding {
 	memory := input.Overview.Memory
 	if memory.Total == 0 {
 		return nil
@@ -286,25 +300,27 @@ func ruleMemoryPressure(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: severity,
-		Title:    fmt.Sprintf("Memory is %.0f%% full", usedPercent),
-		Detail: "Physical memory is nearly exhausted. Windows is already trimming " +
-			"working sets and paging to disk, which is why switching between applications " +
-			"feels slow.",
+		Title: i18n.T(lang, "detective.memory-pressure.title",
+			i18n.Args("pct", i18n.Fixed(usedPercent, 0))),
+		Detail: i18n.T(lang, "detective.memory-pressure.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("In use: %.1f GB of %.1f GB (%.1f%%)",
-				toGB(memory.Used), toGB(memory.Total), usedPercent),
-			fmt.Sprintf("Available: %.1f GB", toGB(memory.Available)),
-			fmt.Sprintf("Recent average: %.1f%% over %d samples", average, samples),
-			fmt.Sprintf("Committed: %.1f GB of %.1f GB limit",
-				toGB(memory.Committed), toGB(memory.CommitLimit)),
+			i18n.T(lang, "detective.memory-pressure.ev1", i18n.Args(
+				"used", i18n.Fixed(toGB(memory.Used), 1),
+				"total", i18n.Fixed(toGB(memory.Total), 1),
+				"pct", i18n.Fixed(usedPercent, 1))),
+			i18n.T(lang, "detective.memory-pressure.ev2",
+				i18n.Args("gb", i18n.Fixed(toGB(memory.Available), 1))),
+			i18n.T(lang, "detective.memory-pressure.ev3", i18n.Args(
+				"avg", i18n.Fixed(average, 1), "n", samples)),
+			i18n.T(lang, "detective.memory-pressure.ev4", i18n.Args(
+				"committed", i18n.Fixed(toGB(memory.Committed), 1),
+				"limit", i18n.Fixed(toGB(memory.CommitLimit), 1))),
 		},
-		Advice: "Close applications you are not using, starting with the largest ones in " +
-			"the Process Manager. If this is normal for your workload, adding RAM is the " +
-			"only durable fix.",
+		Advice: i18n.T(lang, "detective.memory-pressure.advice", nil),
 	}}
 }
 
-func ruleMemoryCommit(input Input) []types.Finding {
+func ruleMemoryCommit(input Input, lang i18n.Lang) []types.Finding {
 	memory := input.Overview.Memory
 	if memory.CommitLimit == 0 {
 		return nil
@@ -317,22 +333,22 @@ func ruleMemoryCommit(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: "warning",
-		Title:    fmt.Sprintf("Commit charge is at %.0f%% of the limit", ratio),
-		Detail: "Committed memory includes the page file. When it approaches the limit, " +
-			"Windows cannot grant new allocations and applications start failing to " +
-			"allocate rather than merely slowing down.",
+		Title: i18n.T(lang, "detective.memory-commit.title",
+			i18n.Args("pct", i18n.Fixed(ratio, 0))),
+		Detail: i18n.T(lang, "detective.memory-commit.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Committed: %.1f GB", toGB(memory.Committed)),
-			fmt.Sprintf("Commit limit: %.1f GB", toGB(memory.CommitLimit)),
-			fmt.Sprintf("Page file contribution: %.1f GB",
-				toGB(memory.CommitLimit-memory.Total)),
+			i18n.T(lang, "detective.memory-commit.ev1",
+				i18n.Args("gb", i18n.Fixed(toGB(memory.Committed), 1))),
+			i18n.T(lang, "detective.memory-commit.ev2",
+				i18n.Args("gb", i18n.Fixed(toGB(memory.CommitLimit), 1))),
+			i18n.T(lang, "detective.memory-commit.ev3",
+				i18n.Args("gb", i18n.Fixed(toGB(memory.CommitLimit-memory.Total), 1))),
 		},
-		Advice: "Close memory-heavy applications, or let Windows manage the page file size. " +
-			"A fixed, small page file is a common cause of this warning.",
+		Advice: i18n.T(lang, "detective.memory-commit.advice", nil),
 	}}
 }
 
-func ruleStorageFull(input Input) []types.Finding {
+func ruleStorageFull(input Input, lang i18n.Lang) []types.Finding {
 	var findings []types.Finding
 
 	for _, drive := range input.Overview.Storage.Drives {
@@ -353,24 +369,28 @@ func ruleStorageFull(input Input) []types.Finding {
 
 		findings = append(findings, types.Finding{
 			Severity: severity,
-			Title:    fmt.Sprintf("Drive %s is %.0f%% full", drive.Mount, usedPercent),
-			Detail: "A nearly full volume slows the whole system: Windows cannot grow the " +
-				"page file, updates fail, and temporary files compete for the remaining space.",
+			Title: i18n.T(lang, "detective.storage-full.title", i18n.Args(
+				"mount", drive.Mount, "pct", i18n.Fixed(usedPercent, 0))),
+			Detail: i18n.T(lang, "detective.storage-full.detail", nil),
 			Evidence: []string{
-				fmt.Sprintf("Volume: %s (%s)", drive.Mount, drive.Name),
-				fmt.Sprintf("Used: %.1f GB of %.1f GB (%.1f%%)",
-					drive.Used, drive.Total, usedPercent),
-				fmt.Sprintf("Free: %.1f GB", drive.Total-drive.Used),
-				fmt.Sprintf("File system: %s", drive.FileSystem),
+				i18n.T(lang, "detective.storage-full.ev1", i18n.Args(
+					"mount", drive.Mount, "name", drive.Name)),
+				i18n.T(lang, "detective.storage-full.ev2", i18n.Args(
+					"used", i18n.Fixed(drive.Used, 1),
+					"total", i18n.Fixed(drive.Total, 1),
+					"pct", i18n.Fixed(usedPercent, 1))),
+				i18n.T(lang, "detective.storage-full.ev3",
+					i18n.Args("gb", i18n.Fixed(drive.Total-drive.Used, 1))),
+				i18n.T(lang, "detective.storage-full.ev4",
+					i18n.Args("fs", drive.FileSystem)),
 			},
-			Advice: "Free space with Disk Cleanup, remove old downloads, or move large files " +
-				"to another volume. Aim for at least 10% free on the system drive.",
+			Advice: i18n.T(lang, "detective.storage-full.advice", nil),
 		})
 	}
 	return findings
 }
 
-func ruleStorageBusy(input Input) []types.Finding {
+func ruleStorageBusy(input Input, lang i18n.Lang) []types.Finding {
 	storage := input.Overview.Storage
 	average, samples := averageDisk(input.History)
 	if samples < 5 || average < 70 {
@@ -379,21 +399,24 @@ func ruleStorageBusy(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: "warning",
-		Title:    fmt.Sprintf("Disk is busy %.0f%% of the time", average),
-		Detail: "The storage device is saturated. When the disk is the limiting component, " +
-			"the whole desktop stalls because every application eventually waits on it.",
+		Title: i18n.T(lang, "detective.storage-busy.title",
+			i18n.Args("pct", i18n.Fixed(average, 0))),
+		Detail: i18n.T(lang, "detective.storage-busy.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Average busy time: %.1f%% over %d samples", average, samples),
-			fmt.Sprintf("Current busy time: %.1f%%", storage.BusyPercent),
-			fmt.Sprintf("Read: %.1f MB/s", storage.ReadBps/(1024*1024)),
-			fmt.Sprintf("Write: %.1f MB/s", storage.WriteBps/(1024*1024)),
+			i18n.T(lang, "detective.storage-busy.ev1", i18n.Args(
+				"pct", i18n.Fixed(average, 1), "n", samples)),
+			i18n.T(lang, "detective.storage-busy.ev2",
+				i18n.Args("pct", i18n.Fixed(storage.BusyPercent, 1))),
+			i18n.T(lang, "detective.storage-busy.ev3",
+				i18n.Args("mbps", i18n.Fixed(storage.ReadBps/(1024*1024), 1))),
+			i18n.T(lang, "detective.storage-busy.ev4",
+				i18n.Args("mbps", i18n.Fixed(storage.WriteBps/(1024*1024), 1))),
 		},
-		Advice: "Check which process is writing heavily. Windows Update, search indexing " +
-			"and antivirus scans are the usual causes and finish on their own.",
+		Advice: i18n.T(lang, "detective.storage-busy.advice", nil),
 	}}
 }
 
-func ruleDiskHealth(input Input) []types.Finding {
+func ruleDiskHealth(input Input, lang i18n.Lang) []types.Finding {
 	var findings []types.Finding
 
 	for _, drive := range input.Overview.Storage.Drives {
@@ -407,22 +430,24 @@ func ruleDiskHealth(input Input) []types.Finding {
 		}
 		findings = append(findings, types.Finding{
 			Severity: severity,
-			Title:    fmt.Sprintf("Drive %s reports %s health", drive.Mount, drive.Health),
-			Detail: "The storage driver is reporting a degraded condition for this device. " +
-				"This is the one warning worth acting on before anything else.",
+			Title: i18n.T(lang, "detective.disk-health.title", i18n.Args(
+				"mount", drive.Mount, "health", drive.Health)),
+			Detail: i18n.T(lang, "detective.disk-health.detail", nil),
 			Evidence: []string{
-				fmt.Sprintf("Volume: %s (%s)", drive.Mount, drive.Name),
-				fmt.Sprintf("Reported health: %s", drive.Health),
-				fmt.Sprintf("Device type: %s", drive.Type),
+				i18n.T(lang, "detective.disk-health.ev1", i18n.Args(
+					"mount", drive.Mount, "name", drive.Name)),
+				i18n.T(lang, "detective.disk-health.ev2",
+					i18n.Args("health", drive.Health)),
+				i18n.T(lang, "detective.disk-health.ev3",
+					i18n.Args("type", drive.Type)),
 			},
-			Advice: "Back up the data on this drive now. Check the manufacturer's tool for " +
-				"a SMART report and replace the device if the warning persists.",
+			Advice: i18n.T(lang, "detective.disk-health.advice", nil),
 		})
 	}
 	return findings
 }
 
-func ruleThermalHigh(input Input) []types.Finding {
+func ruleThermalHigh(input Input, lang i18n.Lang) []types.Finding {
 	thermal := input.Thermal
 	if thermal.CPUTemp == nil && thermal.PeakTemp == nil {
 		return nil
@@ -448,40 +473,50 @@ func ruleThermalHigh(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: severity,
-		Title:    fmt.Sprintf("Processor temperature is %.0f°C", temp),
-		Detail: "The processor is running hot. Above roughly 90°C most laptops begin " +
-			"reducing clock speed, so the machine gets slower exactly when it is working hardest.",
+		Title: i18n.T(lang, "detective.thermal-high.title",
+			i18n.Args("temp", i18n.Fixed(temp, 0))),
+		Detail: i18n.T(lang, "detective.thermal-high.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Measured temperature: %.1f°C", temp),
-			fmt.Sprintf("Sensor: %s", thermal.Availability),
-			fmt.Sprintf("Thermal pressure: %s", thermal.Pressure),
+			i18n.T(lang, "detective.thermal-high.ev1",
+				i18n.Args("temp", i18n.Fixed(temp, 1))),
+			i18n.T(lang, "detective.thermal-high.ev2",
+				i18n.Args("sensor", thermal.Availability)),
+			i18n.T(lang, "detective.thermal-high.ev3",
+				i18n.Args("pressure", thermal.Pressure)),
 		},
-		Advice: "Check that vents are clear and fans are spinning. On a laptop, a stand " +
-			"that lifts the base helps. If the temperature stays this high while idle, the " +
-			"cooling system needs servicing.",
+		Advice: i18n.T(lang, "detective.thermal-high.advice", nil),
 	}}
 }
 
-func ruleThermalThrottle(input Input) []types.Finding {
+func ruleThermalThrottle(input Input, lang i18n.Lang) []types.Finding {
 	if !input.Thermal.Throttling {
 		return nil
 	}
 
+	// The note is written by the thermal collector, which already renders it in
+	// the user's language, so it is used as the detail unchanged.
+	tempText := formatTempPtr(input.Thermal.CPUTemp)
+	if input.Thermal.CPUTemp == nil {
+		tempText = i18n.T(lang, "detective.thermal-throttle.unavailable", nil)
+	}
+
 	return []types.Finding{{
 		Severity: "warning",
-		Title:    "The processor appears to be throttling",
+		Title:    i18n.T(lang, "detective.thermal-throttle.title", nil),
 		Detail:   input.Thermal.ThrottleNote,
 		Evidence: []string{
-			fmt.Sprintf("Current clock: %.0f MHz", input.Overview.CPU.CurrentMHz),
-			fmt.Sprintf("Rated clock: %.0f MHz", input.Overview.CPU.BaseMHz),
-			fmt.Sprintf("Temperature: %s", formatTempPtr(input.Thermal.CPUTemp)),
+			i18n.T(lang, "detective.thermal-throttle.ev1",
+				i18n.Args("mhz", i18n.Fixed(input.Overview.CPU.CurrentMHz, 0))),
+			i18n.T(lang, "detective.thermal-throttle.ev2",
+				i18n.Args("mhz", i18n.Fixed(input.Overview.CPU.BaseMHz, 0))),
+			i18n.T(lang, "detective.thermal-throttle.ev3",
+				i18n.Args("temp", tempText)),
 		},
-		Advice: "Sustained throttling means the cooling system cannot keep up with the " +
-			"workload. Cleaning the fans and improving airflow is the practical fix.",
+		Advice: i18n.T(lang, "detective.thermal-throttle.advice", nil),
 	}}
 }
 
-func ruleNetworkDown(input Input) []types.Finding {
+func ruleNetworkDown(input Input, lang i18n.Lang) []types.Finding {
 	network := input.Overview.Network
 	if len(network.Adapters) == 0 {
 		return nil
@@ -499,20 +534,20 @@ func ruleNetworkDown(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: "warning",
-		Title:    "No network adapter is connected",
-		Detail: "No interface reports an active link, so anything that needs the network " +
-			"will fail or hang. This is often a cable, a disabled adapter or airplane mode.",
+		Title:    i18n.T(lang, "detective.network-down.title", nil),
+		Detail:   i18n.T(lang, "detective.network-down.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Adapters detected: %d", len(network.Adapters)),
-			fmt.Sprintf("Active adapters: %d", active),
-			fmt.Sprintf("TCP connections: %d", network.Connections),
+			i18n.T(lang, "detective.network-down.ev1",
+				i18n.Args("n", len(network.Adapters))),
+			i18n.T(lang, "detective.network-down.ev2", i18n.Args("n", active)),
+			i18n.T(lang, "detective.network-down.ev3",
+				i18n.Args("n", network.Connections)),
 		},
-		Advice: "Check the adapter state in Windows network settings and confirm Wi-Fi is " +
-			"enabled. If you are on Ethernet, reseat the cable.",
+		Advice: i18n.T(lang, "detective.network-down.advice", nil),
 	}}
 }
 
-func ruleNetworkLatency(input Input) []types.Finding {
+func ruleNetworkLatency(input Input, lang i18n.Lang) []types.Finding {
 	network := input.Overview.Network
 	if network.LatencyMs == nil {
 		return nil
@@ -532,20 +567,22 @@ func ruleNetworkLatency(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: severity,
-		Title:    fmt.Sprintf("High latency to the local gateway (%.0f ms)", latency),
-		Detail: "The first hop is already slow, which means the delay is local — the " +
-			"router, the wireless link or the adapter — not the internet connection.",
+		Title: i18n.T(lang, "detective.network-latency.title",
+			i18n.Args("ms", i18n.Fixed(latency, 0))),
+		Detail: i18n.T(lang, "detective.network-latency.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Latency: %.0f ms", latency),
-			fmt.Sprintf("Measured to: %s", network.LatencySource),
-			fmt.Sprintf("Adapter: %s", network.ActiveAdapter),
+			i18n.T(lang, "detective.network-latency.ev1",
+				i18n.Args("ms", i18n.Fixed(latency, 0))),
+			i18n.T(lang, "detective.network-latency.ev2",
+				i18n.Args("target", network.LatencySource)),
+			i18n.T(lang, "detective.network-latency.ev3",
+				i18n.Args("adapter", network.ActiveAdapter)),
 		},
-		Advice: "Move closer to the access point or use a cable. On Wi-Fi, interference " +
-			"from other networks and Bluetooth is the usual cause.",
+		Advice: i18n.T(lang, "detective.network-latency.advice", nil),
 	}}
 }
 
-func ruleNetworkHog(input Input) []types.Finding {
+func ruleNetworkHog(input Input, lang i18n.Lang) []types.Finding {
 	if len(input.Network.Apps) == 0 {
 		return nil
 	}
@@ -559,21 +596,24 @@ func ruleNetworkHog(input Input) []types.Finding {
 
 	return []types.Finding{{
 		Severity: "notice",
-		Title:    fmt.Sprintf("%s is using %.0f%% of network traffic", displayName(top.Name), top.Share),
-		Detail: "One process is responsible for most of the current transfer. This is " +
-			"expected during downloads and cloud sync, and suspicious when it is not.",
+		Title: i18n.T(lang, "detective.network-hog.title", i18n.Args(
+			"name", displayName(top.Name), "pct", i18n.Fixed(top.Share, 0))),
+		Detail: i18n.T(lang, "detective.network-hog.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Process: %s (PID %d)", top.Name, top.PID),
-			fmt.Sprintf("Download: %.1f MB/s", top.RecvBps/(1024*1024)),
-			fmt.Sprintf("Upload: %.1f MB/s", top.SendBps/(1024*1024)),
-			fmt.Sprintf("Share of current traffic: %.0f%%", top.Share),
+			i18n.T(lang, "detective.network-hog.ev1", i18n.Args(
+				"name", top.Name, "pid", int(top.PID))),
+			i18n.T(lang, "detective.network-hog.ev2",
+				i18n.Args("mbps", i18n.Fixed(top.RecvBps/(1024*1024), 1))),
+			i18n.T(lang, "detective.network-hog.ev3",
+				i18n.Args("mbps", i18n.Fixed(top.SendBps/(1024*1024), 1))),
+			i18n.T(lang, "detective.network-hog.ev4",
+				i18n.Args("pct", i18n.Fixed(top.Share, 0))),
 		},
-		Advice: "If this is not a download you started, check the application's settings " +
-			"for background sync, or end it from the Process Manager.",
+		Advice: i18n.T(lang, "detective.network-hog.advice", nil),
 	}}
 }
 
-func ruleLeakSuspect(input Input) []types.Finding {
+func ruleLeakSuspect(input Input, lang i18n.Lang) []types.Finding {
 	var findings []types.Finding
 
 	for _, suspect := range input.Leaks.Suspects {
@@ -587,13 +627,15 @@ func ruleLeakSuspect(input Input) []types.Finding {
 
 		findings = append(findings, types.Finding{
 			Severity: severity,
-			Title: fmt.Sprintf("Possible memory growth in %s (+%.0f MB)",
-				displayName(suspect.Name), suspect.GrowthMB),
-			Detail: "This process has grown steadily without releasing memory. That is the " +
-				"signature of a leak, but it is also how caches behave, so it is reported as " +
-				"a possibility rather than a fault.",
+			Title: i18n.T(lang, "detective.leak-suspect.title", i18n.Args(
+				"name", displayName(suspect.Name),
+				"mb", i18n.Fixed(suspect.GrowthMB, 0))),
+			Detail: i18n.T(lang, "detective.leak-suspect.detail", nil),
+			// The remaining evidence lines and the advice are written by the
+			// leak watcher, which renders them in the same language already.
 			Evidence: append([]string{
-				fmt.Sprintf("Confidence: %s", suspect.Confidence),
+				i18n.T(lang, "detective.leak-suspect.ev1",
+					i18n.Args("confidence", suspect.Confidence)),
 			}, suspect.Evidence...),
 			Advice: suspect.Advice,
 		})
@@ -601,7 +643,7 @@ func ruleLeakSuspect(input Input) []types.Finding {
 	return findings
 }
 
-func ruleProcessHandles(input Input) []types.Finding {
+func ruleProcessHandles(input Input, lang i18n.Lang) []types.Finding {
 	var findings []types.Finding
 
 	for _, process := range input.Processes {
@@ -612,23 +654,26 @@ func ruleProcessHandles(input Input) []types.Finding {
 		}
 		findings = append(findings, types.Finding{
 			Severity: "warning",
-			Title:    fmt.Sprintf("%s holds %d handles", displayName(process.Name), process.Handles),
-			Detail: "A very high handle count usually means kernel objects are being created " +
-				"without being released. Eventually the process hits its limit and fails.",
+			Title: i18n.T(lang, "detective.process-handles.title", i18n.Args(
+				"name", displayName(process.Name), "n", int(process.Handles))),
+			Detail: i18n.T(lang, "detective.process-handles.detail", nil),
 			Evidence: []string{
-				fmt.Sprintf("Process: %s (PID %d)", process.Name, process.PID),
-				fmt.Sprintf("Handles: %d", process.Handles),
-				fmt.Sprintf("Threads: %d", process.Threads),
-				fmt.Sprintf("Memory: %.1f MB", process.Memory),
+				i18n.T(lang, "detective.process-handles.ev1", i18n.Args(
+					"name", process.Name, "pid", int(process.PID))),
+				i18n.T(lang, "detective.process-handles.ev2",
+					i18n.Args("n", int(process.Handles))),
+				i18n.T(lang, "detective.process-handles.ev3",
+					i18n.Args("n", int(process.Threads))),
+				i18n.T(lang, "detective.process-handles.ev4",
+					i18n.Args("mb", i18n.Fixed(process.Memory, 1))),
 			},
-			Advice: "Restart the application to release the handles. If the count climbs back " +
-				"to this level, it is a bug in that application worth reporting.",
+			Advice: i18n.T(lang, "detective.process-handles.advice", nil),
 		})
 	}
 	return findings
 }
 
-func ruleServiceRestart(input Input) []types.Finding {
+func ruleServiceRestart(input Input, lang i18n.Lang) []types.Finding {
 	// A large number of processes with the same name means something is being
 	// respawned in a loop, which is a real stability signal.
 	counts := map[string]int{}
@@ -651,21 +696,22 @@ func ruleServiceRestart(input Input) []types.Finding {
 		}
 		findings = append(findings, types.Finding{
 			Severity: "notice",
-			Title:    fmt.Sprintf("%d instances of %s are running", count, displayName(name)),
-			Detail: "Many copies of one executable usually means it is being restarted " +
-				"repeatedly, either by a supervisor or because it crashes on start.",
+			Title: i18n.T(lang, "detective.service-restart.title", i18n.Args(
+				"n", count, "name", displayName(name))),
+			Detail: i18n.T(lang, "detective.service-restart.detail", nil),
 			Evidence: []string{
-				fmt.Sprintf("Executable: %s", name),
-				fmt.Sprintf("Running instances: %d", count),
+				i18n.T(lang, "detective.service-restart.ev1",
+					i18n.Args("name", name)),
+				i18n.T(lang, "detective.service-restart.ev2",
+					i18n.Args("n", count)),
 			},
-			Advice: "Check the application's logs or Event Viewer for repeated crashes. " +
-				"Updating or reinstalling it usually stops the loop.",
+			Advice: i18n.T(lang, "detective.service-restart.advice", nil),
 		})
 	}
 	return findings
 }
 
-func ruleUptimeReboot(input Input) []types.Finding {
+func ruleUptimeReboot(input Input, lang i18n.Lang) []types.Finding {
 	uptime := time.Duration(input.Overview.System.UptimeSec) * time.Second
 	if uptime < 14*24*time.Hour {
 		return nil
@@ -674,33 +720,32 @@ func ruleUptimeReboot(input Input) []types.Finding {
 	days := int(uptime.Hours() / 24)
 	return []types.Finding{{
 		Severity: "notice",
-		Title:    fmt.Sprintf("The system has been running for %d days", days),
-		Detail: "Long uptimes accumulate leaked memory, stale handles and pending updates. " +
-			"A restart clears all of it and is the single most effective maintenance step.",
+		Title: i18n.T(lang, "detective.uptime-reboot.title",
+			i18n.Args("days", days)),
+		Detail: i18n.T(lang, "detective.uptime-reboot.detail", nil),
 		Evidence: []string{
-			fmt.Sprintf("Uptime: %d days", days),
-			fmt.Sprintf("Boot time: %s", input.Overview.System.BootTime),
-			fmt.Sprintf("Memory in use: %.1f%%", input.Overview.Memory.UsedPercent),
+			i18n.T(lang, "detective.uptime-reboot.ev1", i18n.Args("days", days)),
+			i18n.T(lang, "detective.uptime-reboot.ev2",
+				i18n.Args("time", input.Overview.System.BootTime)),
+			i18n.T(lang, "detective.uptime-reboot.ev3", i18n.Args(
+				"pct", i18n.Fixed(input.Overview.Memory.UsedPercent, 1))),
 		},
-		Advice: "Restart when convenient. If uptime keeps reaching this level, enable " +
-			"automatic restarts for updates.",
+		Advice: i18n.T(lang, "detective.uptime-reboot.advice", nil),
 	}}
 }
 
-func ruleDataSources(input Input) []types.Finding {
+func ruleDataSources(input Input, lang i18n.Lang) []types.Finding {
 	if len(input.Overview.Errors) == 0 {
 		return nil
 	}
 
 	return []types.Finding{{
 		Severity: "info",
-		Title:    "Some data sources are unavailable",
-		Detail: "These collectors could not read their source on the last pass. The rest of " +
-			"the readings are still valid; the affected fields show as unavailable rather " +
-			"than a guessed value.",
+		Title:    i18n.T(lang, "detective.data-source.title", nil),
+		Detail:   i18n.T(lang, "detective.data-source.detail", nil),
+		// The collector messages are raw OS/driver text and stay verbatim.
 		Evidence: input.Overview.Errors,
-		Advice: "This is usually a permission or driver limitation rather than a fault. " +
-			"Running DroidScope as administrator resolves most of them.",
+		Advice:   i18n.T(lang, "detective.data-source.advice", nil),
 	}}
 }
 

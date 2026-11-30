@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 	"droidscope/internal/winapi"
 )
@@ -37,21 +38,25 @@ type NetworkDetective struct {
 	// Previous per-process byte totals, used to compute rates.
 	previous map[string]winapi.ProcessIO
 	prevAt   time.Time
-
-	note string
 }
 
 func NewNetworkDetective() *NetworkDetective {
 	return &NetworkDetective{
 		previous: map[string]winapi.ProcessIO{},
-		note: "Per-application traffic is apportioned from the sockets each process owns " +
-			"and the system-wide byte counters. Windows exposes no per-process network " +
-			"counter, so these shares are an estimate, not a measurement.",
 	}
 }
 
-// Collect refreshes connections on a slow cadence and returns the payload.
+// Collect refreshes connections on a slow cadence and returns the payload in
+// English.
 func (d *NetworkDetective) Collect(overview types.Overview, processes []types.ProcessInfo) types.NetworkDetectivePayload {
+	return d.CollectLang(overview, processes, i18n.EN)
+}
+
+// CollectLang refreshes connections on a slow cadence and returns the payload
+// with its notes rendered in lang. Protocols, TCP states, addresses, process
+// names and PIDs are left exactly as Windows reported them: they are
+// identifiers, not prose.
+func (d *NetworkDetective) CollectLang(overview types.Overview, processes []types.ProcessInfo, lang i18n.Lang) types.NetworkDetectivePayload {
 	d.mu.Lock()
 	due := time.Since(d.connAt) >= connectionInterval
 	d.mu.Unlock()
@@ -75,8 +80,8 @@ func (d *NetworkDetective) Collect(overview types.Overview, processes []types.Pr
 		Apps:            append([]types.NetworkAppUsage(nil), d.apps...),
 		Connections:     append([]types.ConnectionEntry(nil), d.connections...),
 		ConnectionCount: len(d.connections),
-		PerProcessNote:  d.note,
-		ConnectionsNote: "Read from the Windows TCP table; includes the owning process for every endpoint.",
+		PerProcessNote:  i18n.T(lang, "network.per-app.note", nil),
+		ConnectionsNote: i18n.T(lang, "network.connections.note", nil),
 		AdapterUsage:    overview.Network.Adapters,
 	}
 
@@ -90,10 +95,12 @@ func (d *NetworkDetective) Collect(overview types.Overview, processes []types.Pr
 	}
 
 	if d.connErr != nil {
-		payload.ConnectionsNote = fmt.Sprintf("The TCP table could not be read: %v", d.connErr)
+		payload.ConnectionsNote = i18n.T(lang, "network.connections.error",
+			i18n.Args("error", d.connErr.Error()))
 	}
 	if d.appsErr != nil {
-		payload.PerProcessNote = fmt.Sprintf("Per-process attribution is unavailable: %v", d.appsErr)
+		payload.PerProcessNote = i18n.T(lang, "network.per-app.error",
+			i18n.Args("error", d.appsErr.Error()))
 	}
 
 	return payload

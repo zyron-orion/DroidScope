@@ -10,6 +10,7 @@ import (
 
 	gopsprocess "github.com/shirou/gopsutil/v4/process"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/store"
 	"droidscope/internal/types"
 	"droidscope/internal/winapi"
@@ -34,6 +35,10 @@ const (
 	healthInterval = time.Minute
 	rollupInterval = time.Minute
 )
+
+// supportedLanguages lists the interface languages the engines render ahead of
+// time, so a language switch never waits for the next slow-engine pass.
+var supportedLanguages = []i18n.Lang{i18n.EN, i18n.FA}
 
 // Sampler owns every polling loop. UI calls read cached snapshots instead of
 // triggering collection, so an idle window costs one tick per second no matter
@@ -62,16 +67,19 @@ type Sampler struct {
 
 	overview  types.Overview
 	processes []types.ProcessInfo
-	specs     types.HardwareInfo
+	specs     map[i18n.Lang]types.HardwareInfo
 	app       types.AppInfo
 
-	// Cached results of the slow engines, read by the UI on demand.
-	diagnosis  types.Diagnosis
-	bottleneck types.BottleneckVerdict
-	health     types.HealthReport
-	thermal_   types.ThermalState
-	network_   types.NetworkDetectivePayload
-	leaks      types.LeakReport
+	// Cached results of the slow engines, read by the UI on demand. They are
+	// kept for every supported interface language at once, so switching
+	// language never waits for the next engine pass. The English copy is also
+	// what gets persisted and what the PDF report reads.
+	diagnosis  map[i18n.Lang]types.Diagnosis
+	bottleneck map[i18n.Lang]types.BottleneckVerdict
+	health     map[i18n.Lang]types.HealthReport
+	thermal_   map[i18n.Lang]types.ThermalState
+	network_   map[i18n.Lang]types.NetworkDetectivePayload
+	leaks      map[i18n.Lang]types.LeakReport
 
 	insightAt time.Time
 	healthAt  time.Time
@@ -108,6 +116,15 @@ func NewSampler(version string, build string, elevated bool) *Sampler {
 		finger:    NewFingerprinter(),
 		ready:     make(chan struct{}),
 		selfStart: time.Now(),
+
+		diagnosis:  map[i18n.Lang]types.Diagnosis{},
+		bottleneck: map[i18n.Lang]types.BottleneckVerdict{},
+		health:     map[i18n.Lang]types.HealthReport{},
+		thermal_:   map[i18n.Lang]types.ThermalState{},
+		network_:   map[i18n.Lang]types.NetworkDetectivePayload{},
+		leaks:      map[i18n.Lang]types.LeakReport{},
+		specs:      map[i18n.Lang]types.HardwareInfo{},
+
 		app: types.AppInfo{
 			Version:   version,
 			Build:     build,
@@ -187,22 +204,33 @@ func (s *Sampler) runLoop(ctx context.Context, interval time.Duration, work func
 	}
 }
 
-// refreshInsights recomputes the detective, bottleneck and network analysis.
+// refreshInsights recomputes the detective and bottleneck verdicts.
+//
+// Both are rendered once per supported language here rather than on demand: the
+// engines are pure functions over the current sample, so a second pass costs a
+// few microseconds, and caching every language means switching language shows
+// the new text on the very next poll instead of waiting for the next insight
+// pass.
 func (s *Sampler) refreshInsights() {
-	input := s.buildInput()
+	english := s.buildInput(i18n.EN)
+	diagnosis := s.detective.DiagnoseLang(english, i18n.EN)
+	verdict := DetectBottleneckLang(english, i18n.EN)
 
-	diagnosis := s.detective.Diagnose(input)
-	verdict := DetectBottleneck(input)
+	persian := s.buildInput(i18n.FA)
+	diagnosisFA := s.detective.DiagnoseLang(persian, i18n.FA)
+	verdictFA := DetectBottleneckLang(persian, i18n.FA)
 
 	s.mu.Lock()
-	s.diagnosis = diagnosis
-	s.bottleneck = verdict
-	s.network_ = input.Network
-	s.insightAt = input.At
+	s.diagnosis[i18n.EN] = diagnosis
+	s.diagnosis[i18n.FA] = diagnosisFA
+	s.bottleneck[i18n.EN] = verdict
+	s.bottleneck[i18n.FA] = verdictFA
+	s.insightAt = english.At
 	s.mu.Unlock()
 
 	// Only persist findings that are new; re-storing the same diagnosis every
-	// ten seconds would fill the table with duplicates.
+	// ten seconds would fill the table with duplicates. The stored copy is
+	// always the English one: the database must not depend on a UI setting.
 	if s.persist != nil && len(diagnosis.Findings) > 0 {
 		s.persist.findings(diagnosis.Findings)
 	}
@@ -218,10 +246,12 @@ func (s *Sampler) refreshLeaks() {
 	s.mu.RUnlock()
 
 	s.finger.Collect(processes, time.Now())
-	report := s.finger.Leaks()
+	report := s.finger.LeaksLang(i18n.EN)
+	reportFA := s.finger.LeaksLang(i18n.FA)
 
 	s.mu.Lock()
-	s.leaks = report
+	s.leaks[i18n.EN] = report
+	s.leaks[i18n.FA] = reportFA
 	s.leakAt = time.Now()
 	s.mu.Unlock()
 
@@ -243,7 +273,8 @@ func (s *Sampler) refreshLeaks() {
 // page would show no points at all until the second evaluation five minutes
 // later, because the first one has not been flushed yet.
 func (s *Sampler) refreshHealth() {
-	input := s.buildInput()
+	input := s.buildInput(i18n.EN)
+	inputFA := s.buildInput(i18n.FA)
 
 	var history []types.HealthPoint
 	if s.store != nil {
@@ -252,7 +283,8 @@ func (s *Sampler) refreshHealth() {
 		}
 	}
 
-	report := ScoreHealth(input, history)
+	report := ScoreHealthLang(input, history, i18n.EN)
+	reportFA := ScoreHealthLang(inputFA, history, i18n.FA)
 	point := healthHistoryPoint(report)
 
 	// Keep the current evaluation in the series, replacing any stored point with
@@ -269,9 +301,11 @@ func (s *Sampler) refreshHealth() {
 		merged = merged[len(merged)-48:]
 	}
 	report.History = merged
+	reportFA.History = merged
 
 	s.mu.Lock()
-	s.health = report
+	s.health[i18n.EN] = report
+	s.health[i18n.FA] = reportFA
 	s.healthAt = time.Now()
 	s.mu.Unlock()
 
@@ -295,14 +329,17 @@ func (s *Sampler) refreshRollup() {
 	}
 }
 
-// buildInput assembles everything the rule engines may inspect.
-func (s *Sampler) buildInput() Input {
+// buildInput assembles everything the rule engines may inspect, including the
+// cached engine payloads rendered in the same language. That coherence matters:
+// one rule reuses the thermal collector's throttle sentence verbatim, and it
+// must already be in the language the diagnosis is being rendered in.
+func (s *Sampler) buildInput(lang i18n.Lang) Input {
 	s.mu.RLock()
 	overview := s.overview
 	processes := s.processes
-	thermal := s.thermal_
-	network := s.network_
-	leaks := s.leaks
+	thermal := s.thermal_[lang]
+	network := s.network_[lang]
+	leaks := s.leaks[lang]
 	s.mu.RUnlock()
 
 	// History for the engines comes from the in-memory ring, which is the same
@@ -385,29 +422,34 @@ func (s *Sampler) tick() {
 	// The thermal collector keeps its own cadence; this just reads the cached
 	// state and tells it whether the processor is busy enough for a throttle
 	// verdict to be meaningful.
-	thermalState := s.thermal.Collect()
+	s.thermal.Collect()
 	busy := cpuStats.Usage >= 40
 	s.thermal.UpdateThrottle(cpuStats.CurrentMHz, cpuStats.BaseMHz, busy)
+	thermalEN := s.thermal.StateLang(i18n.EN)
+	thermalFA := s.thermal.StateLang(i18n.FA)
 
 	// Attribute network traffic to the processes holding sockets.
 	s.netdetect.RateShare(networkStats.DownloadBps, networkStats.UploadBps)
-	networkPayload := s.netdetect.Collect(overview, processes)
+	networkEN := s.netdetect.Collect(overview, processes)
+	networkFA := s.netdetect.CollectLang(overview, processes, i18n.FA)
 
 	now := time.Now()
 
 	s.mu.Lock()
 	s.overview = overview
 	s.processes = processes
-	s.thermal_ = thermalState
-	s.network_ = networkPayload
+	s.thermal_[i18n.EN] = thermalEN
+	s.thermal_[i18n.FA] = thermalFA
+	s.network_[i18n.EN] = networkEN
+	s.network_[i18n.FA] = networkFA
 	s.history.Add(now, point, cores, networkStats.DownloadBps, networkStats.UploadBps)
 	persist := s.persist
 	s.mu.Unlock()
 
 	if persist != nil {
 		var temp *float64
-		if thermalState.CPUTemp != nil {
-			value := *thermalState.CPUTemp
+		if thermalEN.CPUTemp != nil {
+			value := *thermalEN.CPUTemp
 			temp = &value
 		}
 		persist.sample(sampleRecord{
@@ -485,9 +527,15 @@ func (s *Sampler) errorMessages() []string {
 }
 
 func (s *Sampler) refreshHardware() {
-	info := s.hardware.Collect()
+	// The collector gathers the WMI facts once and renders every supported
+	// language from them, so calling it per language costs nothing extra here.
+	specs := make(map[i18n.Lang]types.HardwareInfo, len(supportedLanguages))
+	for _, language := range supportedLanguages {
+		specs[language] = s.hardware.CollectLang(language)
+	}
+
 	s.mu.Lock()
-	s.specs = info
+	s.specs = specs
 	s.mu.Unlock()
 }
 
@@ -506,10 +554,21 @@ func (s *Sampler) Processes() []types.ProcessInfo {
 	return processes
 }
 
-func (s *Sampler) Hardware() types.HardwareInfo {
+// Hardware returns the cached specification sheet in the requested language.
+func (s *Sampler) Hardware(lang string) types.HardwareInfo {
+	language := i18n.Normalize(lang)
+
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.specs
+	specs, ok := s.specs[language]
+	s.mu.RUnlock()
+
+	if !ok {
+		specs = s.hardware.CollectLang(language)
+		s.mu.Lock()
+		s.specs[language] = specs
+		s.mu.Unlock()
+	}
+	return specs
 }
 
 // Metrics returns the load history for a range identifier such as "5m" or "24h".
@@ -533,9 +592,10 @@ func (s *Sampler) App() types.AppInfo {
 }
 
 // KillProcess terminates a process and refreshes the list so the UI sees the
-// result immediately. The error text is already written for display.
-func (s *Sampler) KillProcess(pid int32) error {
-	err := s.process.Kill(pid)
+// result immediately. The error text is already written for display, in the
+// language the caller is showing.
+func (s *Sampler) KillProcess(pid int32, lang string) error {
+	err := s.process.KillProcessLang(pid, i18n.Normalize(lang))
 	if err == nil {
 		s.process.Refresh()
 		s.tick()
@@ -564,43 +624,45 @@ func (s *Sampler) Close() {
 
 // ─── Advanced capability accessors ─────────────────────────────────────────
 
-// Diagnosis returns the latest detective result.
-func (s *Sampler) Diagnosis() types.Diagnosis {
+// Diagnosis returns the latest detective result in the requested language.
+func (s *Sampler) Diagnosis(lang string) types.Diagnosis {
+	language := i18n.Normalize(lang)
 	s.mu.RLock()
-	diagnosis := s.diagnosis
+	diagnosis := s.diagnosis[language]
 	s.mu.RUnlock()
 
 	// Before the first insight pass, run one on demand so the page is never
 	// empty on a fresh launch.
 	if diagnosis.RulesRun == 0 {
-		input := s.buildInput()
-		diagnosis = s.detective.Diagnose(input)
+		diagnosis = s.detective.DiagnoseLang(s.buildInput(language), language)
 		s.mu.Lock()
-		s.diagnosis = diagnosis
+		s.diagnosis[language] = diagnosis
 		s.mu.Unlock()
 	}
 	return diagnosis
 }
 
-// Bottleneck returns the latest bottleneck verdict.
-func (s *Sampler) Bottleneck() types.BottleneckVerdict {
+// Bottleneck returns the latest bottleneck verdict in the requested language.
+func (s *Sampler) Bottleneck(lang string) types.BottleneckVerdict {
+	language := i18n.Normalize(lang)
 	s.mu.RLock()
-	verdict := s.bottleneck
+	verdict := s.bottleneck[language]
 	s.mu.RUnlock()
 
 	if verdict.SamplesUsed == 0 {
-		verdict = DetectBottleneck(s.buildInput())
+		verdict = DetectBottleneckLang(s.buildInput(language), language)
 		s.mu.Lock()
-		s.bottleneck = verdict
+		s.bottleneck[language] = verdict
 		s.mu.Unlock()
 	}
 	return verdict
 }
 
-// Health returns the latest health report.
-func (s *Sampler) Health() types.HealthReport {
+// Health returns the latest health report in the requested language.
+func (s *Sampler) Health(lang string) types.HealthReport {
+	language := i18n.Normalize(lang)
 	s.mu.RLock()
-	report := s.health
+	report := s.health[language]
 	s.mu.RUnlock()
 
 	if report.At == 0 {
@@ -610,54 +672,57 @@ func (s *Sampler) Health() types.HealthReport {
 				history = points
 			}
 		}
-		report = ScoreHealth(s.buildInput(), history)
+		report = ScoreHealthLang(s.buildInput(language), history, language)
 		s.mu.Lock()
-		s.health = report
+		s.health[language] = report
 		s.mu.Unlock()
 	}
 	return report
 }
 
-// Thermal returns the latest thermal state.
-func (s *Sampler) Thermal() types.ThermalState {
+// Thermal returns the latest thermal state in the requested language.
+func (s *Sampler) Thermal(lang string) types.ThermalState {
+	language := i18n.Normalize(lang)
 	s.mu.RLock()
-	state := s.thermal_
+	state := s.thermal_[language]
 	s.mu.RUnlock()
 
 	if state.At == 0 {
-		state = s.thermal.State()
+		state = s.thermal.StateLang(language)
 	}
 	return state
 }
 
-// NetworkDetail returns the latest network detective payload.
-func (s *Sampler) NetworkDetail() types.NetworkDetectivePayload {
+// NetworkDetail returns the latest network payload in the requested language.
+func (s *Sampler) NetworkDetail(lang string) types.NetworkDetectivePayload {
+	language := i18n.Normalize(lang)
 	s.mu.RLock()
-	payload := s.network_
+	payload := s.network_[language]
 	overview := s.overview
 	processes := s.processes
 	s.mu.RUnlock()
 
 	if payload.At == 0 {
-		payload = s.netdetect.Collect(overview, processes)
+		payload = s.netdetect.CollectLang(overview, processes, language)
 		payload.History = s.Traffic("15m")
 	}
 	return payload
 }
 
-// Fingerprints returns the application profiles.
-func (s *Sampler) Fingerprints() types.AppFingerprintPayload {
-	return s.finger.Snapshot()
+// Fingerprints returns the application profiles in the requested language.
+func (s *Sampler) Fingerprints(lang string) types.AppFingerprintPayload {
+	return s.finger.SnapshotLang(i18n.Normalize(lang))
 }
 
-// Leaks returns the current leak analysis.
-func (s *Sampler) Leaks() types.LeakReport {
+// Leaks returns the current leak analysis in the requested language.
+func (s *Sampler) Leaks(lang string) types.LeakReport {
+	language := i18n.Normalize(lang)
 	s.mu.RLock()
-	report := s.leaks
+	report := s.leaks[language]
 	s.mu.RUnlock()
 
 	if report.At == 0 {
-		report = s.finger.Leaks()
+		report = s.finger.LeaksLang(language)
 	}
 	return report
 }
@@ -679,16 +744,18 @@ func (s *Sampler) Timeline(rangeID string) []types.TimelinePoint {
 }
 
 // TimelineStats describes the stored history.
-func (s *Sampler) TimelineStats() types.TimelineStats {
+func (s *Sampler) TimelineStats(lang string) types.TimelineStats {
+	language := i18n.Normalize(lang)
+
 	s.mu.RLock()
 	st := s.store
 	s.mu.RUnlock()
 
 	stats := types.TimelineStats{
-		Retention: "Raw samples are kept for 24 hours; hourly averages for 30 days.",
+		Retention: i18n.T(language, "timeline.retention", nil),
 	}
 	if st == nil {
-		stats.LastError = "History storage is not available."
+		stats.LastError = i18n.T(language, "timeline.noStorage", nil)
 		return stats
 	}
 
@@ -702,21 +769,24 @@ func (s *Sampler) TimelineStats() types.TimelineStats {
 
 	if dbStats.SampleCount > 0 {
 		stats.NewestAt = time.Now().Unix()
-		stats.Coverage = fmt.Sprintf("%d samples recorded", dbStats.SampleCount)
+		stats.Coverage = i18n.T(language, "timeline.coverage.samples",
+			i18n.Args("n", dbStats.SampleCount))
 	} else {
-		stats.Coverage = "No samples recorded yet."
+		stats.Coverage = i18n.T(language, "timeline.coverage.none", nil)
 	}
 	return stats
 }
 
 // StorageStats returns database statistics for the settings page.
-func (s *Sampler) StorageStats() store.Stats {
+func (s *Sampler) StorageStats(lang string) store.Stats {
+	language := i18n.Normalize(lang)
+
 	s.mu.RLock()
 	st := s.store
 	s.mu.RUnlock()
 
 	if st == nil {
-		return store.Stats{LastError: "History storage is not available."}
+		return store.Stats{LastError: i18n.T(language, "timeline.noStorage", nil)}
 	}
 	return st.Stats()
 }
@@ -742,21 +812,28 @@ func (s *Sampler) PurgeHistory() error {
 	s.finger.Reset()
 
 	s.mu.Lock()
-	s.leaks = types.LeakReport{
-		Enabled:       s.finger.Enabled(),
-		ThresholdMB:   s.finger.Threshold(),
-		WindowMinutes: int(leakMinWindowMin),
-		Note:          "History was cleared. New observations start from now.",
+	for _, language := range supportedLanguages {
+		s.leaks[language] = types.LeakReport{
+			At:            time.Now().Unix(),
+			Enabled:       s.finger.Enabled(),
+			ThresholdMB:   s.finger.Threshold(),
+			WindowMinutes: int(leakMinWindowMin),
+			Note:          i18n.T(language, "leaks.cleared", nil),
+		}
+		health := s.health[language]
+		health.History = nil
+		s.health[language] = health
 	}
 	s.leakAt = time.Now()
-	s.health.History = nil
 	s.mu.Unlock()
 
 	return nil
 }
 
-// Profiles returns the performance profile page.
-func (s *Sampler) Profiles() types.ProfilePayload {
+// Profiles returns the performance profile page in the requested language.
+func (s *Sampler) Profiles(lang string) types.ProfilePayload {
+	language := i18n.Normalize(lang)
+
 	s.mu.RLock()
 	manager := s.profiles
 	s.mu.RUnlock()
@@ -764,38 +841,44 @@ func (s *Sampler) Profiles() types.ProfilePayload {
 	if manager == nil {
 		return types.ProfilePayload{
 			At:        time.Now().Unix(),
-			ApplyNote: "The profile manager is not available.",
+			ApplyNote: i18n.T(language, "profiles.unavailable", nil),
 		}
 	}
-	return manager.Payload()
+	return manager.PayloadLang(language)
 }
 
 // ApplyProfile switches to a named profile.
-func (s *Sampler) ApplyProfile(id string) types.ProfilePayload {
+func (s *Sampler) ApplyProfile(id, lang string) types.ProfilePayload {
+	language := i18n.Normalize(lang)
+
 	s.mu.RLock()
 	manager := s.profiles
 	s.mu.RUnlock()
 
 	if manager == nil {
-		return types.ProfilePayload{At: time.Now().Unix(), ApplyNote: "The profile manager is not available."}
+		return types.ProfilePayload{At: time.Now().Unix(), ApplyNote: i18n.T(language, "profiles.unavailable", nil)}
 	}
-	return manager.Apply(id)
+	return manager.ApplyLang(id, language)
 }
 
 // RestoreProfile returns to the plan recorded before any profile change.
-func (s *Sampler) RestoreProfile() types.ProfilePayload {
+func (s *Sampler) RestoreProfile(lang string) types.ProfilePayload {
+	language := i18n.Normalize(lang)
+
 	s.mu.RLock()
 	manager := s.profiles
 	s.mu.RUnlock()
 
 	if manager == nil {
-		return types.ProfilePayload{At: time.Now().Unix(), ApplyNote: "The profile manager is not available."}
+		return types.ProfilePayload{At: time.Now().Unix(), ApplyNote: i18n.T(language, "profiles.unavailable", nil)}
 	}
-	return manager.Restore()
+	return manager.RestoreLang(language)
 }
 
 // ForgetProfileBaseline clears the saved plan.
-func (s *Sampler) ForgetProfileBaseline() types.ProfilePayload {
+func (s *Sampler) ForgetProfileBaseline(lang string) types.ProfilePayload {
+	language := i18n.Normalize(lang)
+
 	s.mu.RLock()
 	manager := s.profiles
 	s.mu.RUnlock()
@@ -803,19 +886,19 @@ func (s *Sampler) ForgetProfileBaseline() types.ProfilePayload {
 	if manager == nil {
 		return types.ProfilePayload{At: time.Now().Unix()}
 	}
-	return manager.ForgetBaseline()
+	return manager.ForgetBaselineLang(language)
 }
 
 // SetLeakTracking turns the fingerprint and leak watcher on or off.
-func (s *Sampler) SetLeakTracking(enabled bool) types.LeakReport {
+func (s *Sampler) SetLeakTracking(enabled bool, lang string) types.LeakReport {
 	s.finger.SetEnabled(enabled)
-	return s.finger.Leaks()
+	return s.finger.LeaksLang(i18n.Normalize(lang))
 }
 
 // SetLeakThreshold adjusts the alert threshold in megabytes.
-func (s *Sampler) SetLeakThreshold(mb float64) types.LeakReport {
+func (s *Sampler) SetLeakThreshold(mb float64, lang string) types.LeakReport {
 	s.finger.SetThreshold(mb)
-	return s.finger.Leaks()
+	return s.finger.LeaksLang(i18n.Normalize(lang))
 }
 
 // SelfUsage reports DroidScope's own CPU and memory, so the settings page can

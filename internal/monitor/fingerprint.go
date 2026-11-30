@@ -1,13 +1,13 @@
 package monitor
 
 import (
-	"fmt"
 	"math"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 	"droidscope/internal/winapi"
 )
@@ -281,9 +281,21 @@ func addSaturating(base, delta uint64) uint64 {
 	return sum
 }
 
-// Snapshot returns the current profiles, ordered by memory peak. Only apps that
-// have been seen at least twice are included: one sample is not a profile.
+// Snapshot returns the current profiles, ordered by memory peak, in English.
+// The interface calls SnapshotLang with the language the user chose; staying
+// English by default keeps the API and the PDF report independent of a UI
+// setting.
 func (f *Fingerprinter) Snapshot() types.AppFingerprintPayload {
+	return f.SnapshotLang(i18n.EN)
+}
+
+// SnapshotLang returns the current profiles, ordered by memory peak, with the
+// page note in the requested language. Only apps that have been seen at least
+// twice are included: one sample is not a profile.
+//
+// Application names, PIDs and the category and trend identifiers are not
+// translated: the interface maps those to its own labels.
+func (f *Fingerprinter) SnapshotLang(lang i18n.Lang) types.AppFingerprintPayload {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 
@@ -334,8 +346,7 @@ func (f *Fingerprinter) Snapshot() types.AppFingerprintPayload {
 		Apps:        apps,
 		Tracked:     len(apps),
 		WindowHours: int(fingerprintHistory * fingerprintInterval / time.Hour),
-		Note: "Profiles are built from the process table every 30 seconds. " +
-			"CPU and memory are summed across every process running that executable.",
+		Note:        i18n.T(lang, "apps.note", nil),
 	}
 }
 
@@ -494,9 +505,19 @@ func normalizeAppName(name string) string {
 }
 
 // Leaks analyses the tracked windows and returns processes whose memory grew
-// steadily. It deliberately says "possible" — a rising working set is evidence,
-// not proof.
+// steadily, in English. It deliberately says "possible" — a rising working set
+// is evidence, not proof.
 func (f *Fingerprinter) Leaks() types.LeakReport {
+	return f.LeaksLang(i18n.EN)
+}
+
+// LeaksLang analyses the tracked windows and returns processes whose memory grew
+// steadily, with every sentence in the requested language.
+//
+// Only the prose is translated. Executable names, PIDs and the confidence
+// identifier stay as they are: the interface maps "high", "medium" and "low" to
+// its own labels, and a process name is data, not wording.
+func (f *Fingerprinter) LeaksLang(lang i18n.Lang) types.LeakReport {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 
@@ -505,13 +526,11 @@ func (f *Fingerprinter) Leaks() types.LeakReport {
 		Enabled:       f.enabled,
 		ThresholdMB:   round1(f.thresholdMB),
 		WindowMinutes: int(leakMinWindowMin),
-		Note: "A rising working set is reported as a possible leak. Windows grows " +
-			"memory for caches and allocators, so only steady growth over several " +
-			"minutes is flagged, and never as a certainty.",
+		Note:          i18n.T(lang, "leaks.note", nil),
 	}
 
 	if !f.enabled {
-		report.Note = "Leak tracking is turned off in Settings."
+		report.Note = i18n.T(lang, "leaks.note.disabled", nil)
 		return report
 	}
 
@@ -586,16 +605,17 @@ func (f *Fingerprinter) Leaks() types.LeakReport {
 			Confidence:    confidence,
 			History:       append([]types.AppSample(nil), history...),
 			Evidence: []string{
-				fmt.Sprintf("Working set grew from %.1f MB to %.1f MB over %.0f minutes.",
-					first.Memory, last.Memory, durationMin),
-				fmt.Sprintf("Average growth %.2f MB per minute (fit quality R²=%.2f).",
-					slope*60, rSquared),
-				fmt.Sprintf("%d of %d samples were at or above the starting value.",
-					above, len(window)-1),
+				i18n.T(lang, "leaks.evidence1", i18n.Args(
+					"from", i18n.Fixed(first.Memory, 1),
+					"to", i18n.Fixed(last.Memory, 1),
+					"minutes", i18n.Fixed(durationMin, 0))),
+				i18n.T(lang, "leaks.evidence2", i18n.Args(
+					"rate", i18n.Fixed(slope*60, 2),
+					"r2", i18n.Fixed(rSquared, 2))),
+				i18n.T(lang, "leaks.evidence3", i18n.Args(
+					"above", above, "total", len(window)-1)),
 			},
-			Advice: "Watch this application over a longer session. If it keeps growing " +
-				"without ever releasing memory, restarting it periodically is the safe " +
-				"workaround; a persistent leak is a bug in that application.",
+			Advice: i18n.T(lang, "leaks.suspect.advice", nil),
 		})
 		totalGrowth += growth
 	}

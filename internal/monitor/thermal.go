@@ -1,11 +1,11 @@
 package monitor
 
 import (
-	"fmt"
 	"sort"
 	"sync"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 	"droidscope/internal/winapi"
 )
@@ -18,18 +18,22 @@ const (
 // ThermalCollector probes every temperature source Windows actually offers and
 // reports only what answered. A sensor that is missing stays missing; the UI
 // shows the probe list so the absence is visible rather than filled in.
+//
+// The probe stores facts, not sentences: sensor labels, probe results and the
+// clock comparison are recorded in a language-neutral form and turned into prose
+// in StateLang, so the same probe can answer in English or Persian.
 type ThermalCollector struct {
 	mu sync.Mutex
 
-	readings []types.SensorReading
-	attempts []types.SourceAttempt
+	readings []thermalSensor
+	attempts []thermalAttempt
 	history  []types.ThermalPoint
 
 	cpuTemp  *float64
 	peakTemp *float64
 
-	throttling   bool
-	throttleNote string
+	throttling bool
+	throttle   throttleFacts
 
 	lastAt  time.Time
 	lastErr error
@@ -58,8 +62,16 @@ func (c *ThermalCollector) Prime() {
 }
 
 // Collect refreshes the readings if the interval has elapsed, then returns the
-// current state.
+// current state in English.
 func (c *ThermalCollector) Collect() types.ThermalState {
+	return c.CollectLang(i18n.EN)
+}
+
+// CollectLang refreshes the readings if the interval has elapsed, then returns
+// the current state with its prose rendered in lang. The probe itself runs in the
+// background and records facts, so the language only decides how this return
+// value is written.
+func (c *ThermalCollector) CollectLang(lang i18n.Lang) types.ThermalState {
 	c.mu.Lock()
 	due := time.Since(c.lastAt) >= thermalInterval && !c.probing
 	if due {
@@ -71,7 +83,7 @@ func (c *ThermalCollector) Collect() types.ThermalState {
 		go c.probe()
 	}
 
-	return c.State()
+	return c.StateLang(lang)
 }
 
 // probe reads every source. Runs on its own goroutine because WMI queries can
@@ -92,20 +104,20 @@ func (c *ThermalCollector) probe() {
 	var peak *float64
 	for index := range readings {
 		reading := readings[index]
-		if reading.Kind != "cpu" {
+		if reading.kind != "cpu" {
 			continue
 		}
-		value := reading.Value
+		value := reading.value
 		if cpu == nil || value > *cpu {
 			cpu = &value
 		}
 	}
 	for index := range readings {
 		reading := readings[index]
-		if reading.Kind == "fan" {
+		if reading.kind == "fan" {
 			continue
 		}
-		value := reading.Value
+		value := reading.value
 		if peak == nil || value > *peak {
 			peak = &value
 		}
@@ -125,66 +137,260 @@ func (c *ThermalCollector) probe() {
 		}
 	}
 
-	c.throttling, c.throttleNote = c.detectThrottleLocked(cpu)
+	c.throttling, c.throttle = c.detectThrottleLocked(cpu)
 }
 
 // detectThrottleLocked compares the measured clock against the rated clock. A
 // sustained clock well below the rating while the processor is busy is the
 // signature of thermal or power throttling.
-func (c *ThermalCollector) detectThrottleLocked(cpu *float64) (bool, string) {
+func (c *ThermalCollector) detectThrottleLocked(cpu *float64) (bool, throttleFacts) {
 	if cpu == nil {
-		return false, "No temperature sensor responded, so throttling cannot be inferred."
+		return false, throttleFacts{situation: throttleNoSensor}
 	}
 
 	// The CPU collector sets CurrentMHz and BaseMHz on the overview; the
 	// collector reads them from the shared snapshot instead of duplicating the
 	// PDH query.
-	return false, ""
+	return false, throttleFacts{situation: throttleSilent}
 }
 
-// State returns the last known thermal state without triggering a probe.
+// throttleSituation names which sentence describes the clock reading. Storing
+// the case instead of the finished sentence is what lets UpdateThrottle keep its
+// numbers and StateLang write the sentence in the requested language.
+type throttleSituation int
+
+const (
+	// throttleSilent is the state a probe leaves behind: readings are fresh but
+	// no clock comparison has been made yet, so there is no note.
+	throttleSilent throttleSituation = iota
+	throttleNoSensor
+	throttleNoClock
+	throttleThermal
+	throttleAboveBase
+	throttleAtBase
+	throttleWarmBelowBase
+	throttleIdleBelowBase
+)
+
+// throttleFacts is the clock comparison behind the note on the thermal page: the
+// case that fired plus the numbers that go into its sentence.
+type throttleFacts struct {
+	situation  throttleSituation
+	currentMHz float64
+	baseMHz    float64
+	ratio      float64
+	tempC      float64
+}
+
+// sentence renders the note in lang.
+func (f throttleFacts) sentence(lang i18n.Lang) string {
+	switch f.situation {
+	case throttleNoSensor:
+		return i18n.T(lang, "thermal.throttle.noSensor", nil)
+	case throttleNoClock:
+		return i18n.T(lang, "thermal.throttle.noClock", nil)
+	case throttleThermal:
+		return i18n.T(lang, "thermal.throttle.thermal", i18n.Args(
+			"current", i18n.Fixed(f.currentMHz, 0),
+			"base", i18n.Fixed(f.baseMHz, 0),
+			"ratio", i18n.Fixed(f.ratio*100, 0),
+			"temp", i18n.Fixed(f.tempC, 0)))
+	case throttleAboveBase:
+		return i18n.T(lang, "thermal.throttle.aboveBase", i18n.Args(
+			"current", i18n.Fixed(f.currentMHz, 0),
+			"base", i18n.Fixed(f.baseMHz, 0),
+			"temp", i18n.Fixed(f.tempC, 0)))
+	case throttleAtBase:
+		return i18n.T(lang, "thermal.throttle.atBase", i18n.Args(
+			"base", i18n.Fixed(f.baseMHz, 0),
+			"temp", i18n.Fixed(f.tempC, 0)))
+	case throttleWarmBelowBase:
+		return i18n.T(lang, "thermal.throttle.warmBelowBase", i18n.Args(
+			"temp", i18n.Fixed(f.tempC, 0),
+			"current", i18n.Fixed(f.currentMHz, 0),
+			"base", i18n.Fixed(f.baseMHz, 0)))
+	case throttleIdleBelowBase:
+		return i18n.T(lang, "thermal.throttle.idleBelowBase", i18n.Args(
+			"current", i18n.Fixed(f.currentMHz, 0),
+			"base", i18n.Fixed(f.baseMHz, 0),
+			"temp", i18n.Fixed(f.tempC, 0)))
+	default:
+		return ""
+	}
+}
+
+// sensorLabel says where a sensor's label comes from. A label this package
+// writes can be translated; a name the device reported cannot.
+type sensorLabel int
+
+const (
+	labelDeviceName sensorLabel = iota
+	labelProcessorPackage
+	labelACPIZone
+)
+
+// thermalSensor is one reading before its label is rendered: the label is kept
+// as a case plus the number that belongs in it, never as finished prose.
+type thermalSensor struct {
+	label  sensorLabel
+	name   string
+	zone   int
+	kind   string
+	value  float64
+	unit   string
+	source string
+}
+
+// labelText writes the sensor's label in lang.
+func (s thermalSensor) labelText(lang i18n.Lang) string {
+	switch s.label {
+	case labelProcessorPackage:
+		return i18n.T(lang, "thermal.sensor.processorPackage", nil)
+	case labelACPIZone:
+		return i18n.T(lang, "thermal.sensor.acpiZone", i18n.Args("n", s.zone))
+	default:
+		return s.name
+	}
+}
+
+// probeMessage says what one probe attempt reported. The sentences this package
+// writes are translated; messageError carries Windows' own text, which is shown
+// verbatim in every language.
+type probeMessage int
+
+const (
+	messageNone probeMessage = iota
+	messageError
+	messageCelsius
+	messageZones
+	messageDevices
+	messageNoClass
+	messageNoDeviceTemperature
+	messageNoFanSpeed
+)
+
+// thermalAttempt is one source probe before its message is rendered.
+type thermalAttempt struct {
+	name    string
+	ok      bool
+	count   int
+	message probeMessage
+	value   float64 // the reading behind messageCelsius
+	err     string  // the operating system's text behind messageError
+}
+
+// messageText writes the outcome of one probe in lang.
+func (a thermalAttempt) messageText(lang i18n.Lang) string {
+	switch a.message {
+	case messageError:
+		return a.err
+	case messageCelsius:
+		return i18n.T(lang, "thermal.probe.celsius",
+			i18n.Args("value", i18n.Fixed(a.value, 1)))
+	case messageZones:
+		return i18n.T(lang, "thermal.probe.zones", i18n.Args("n", a.count))
+	case messageDevices:
+		return i18n.T(lang, "thermal.probe.devices", i18n.Args("n", a.count))
+	case messageNoClass:
+		return i18n.T(lang, "thermal.probe.noClass", nil)
+	case messageNoDeviceTemperature:
+		return i18n.T(lang, "thermal.probe.noDeviceTemperature", nil)
+	case messageNoFanSpeed:
+		return i18n.T(lang, "thermal.probe.noFanSpeed", nil)
+	default:
+		return ""
+	}
+}
+
+// State returns the last known thermal state in English without triggering a
+// probe.
 func (c *ThermalCollector) State() types.ThermalState {
+	return c.StateLang(i18n.EN)
+}
+
+// StateLang returns the last known thermal state without triggering a probe,
+// with every sentence rendered in lang.
+func (c *ThermalCollector) StateLang(lang i18n.Lang) types.ThermalState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	state := types.ThermalState{
 		At:           time.Now().Unix(),
-		Sensors:      append([]types.SensorReading(nil), c.readings...),
+		Sensors:      renderSensors(c.readings, lang),
 		CPUTemp:      clonePtr(c.cpuTemp),
 		PeakTemp:     clonePtr(c.peakTemp),
 		History:      append([]types.ThermalPoint(nil), c.history...),
-		SourcesTried: append([]types.SourceAttempt(nil), c.attempts...),
+		SourcesTried: renderAttempts(c.attempts, lang),
 		Throttling:   c.throttling,
-		ThrottleNote: c.throttleNote,
+		ThrottleNote: c.throttle.sentence(lang),
 		Available:    len(c.readings) > 0,
 	}
 
 	if len(c.readings) == 0 {
-		state.Availability = "No temperature sensor is exposed by this device."
+		state.Availability = i18n.T(lang, "thermal.availability.none", nil)
 		state.Pressure = "unknown"
 	} else {
-		state.Availability = fmt.Sprintf("%d sensor(s) responded", len(c.readings))
+		state.Availability = i18n.T(lang, "thermal.availability.count",
+			i18n.Args("n", len(c.readings)))
 		state.Pressure, state.PressureScore = thermalPressure(c.peakTemp)
 	}
 
 	return state
 }
 
+// renderSensors turns the stored readings into the payload, writing each label in
+// lang. A name the device reported is passed through unchanged.
+func renderSensors(readings []thermalSensor, lang i18n.Lang) []types.SensorReading {
+	if len(readings) == 0 {
+		return nil
+	}
+	out := make([]types.SensorReading, 0, len(readings))
+	for _, reading := range readings {
+		out = append(out, types.SensorReading{
+			Label:  reading.labelText(lang),
+			Kind:   reading.kind,
+			Value:  reading.value,
+			Unit:   reading.unit,
+			Source: reading.source,
+		})
+	}
+	return out
+}
+
+// renderAttempts turns the stored probes into the payload, writing each outcome
+// in lang.
+func renderAttempts(attempts []thermalAttempt, lang i18n.Lang) []types.SourceAttempt {
+	if len(attempts) == 0 {
+		return nil
+	}
+	out := make([]types.SourceAttempt, 0, len(attempts))
+	for _, attempt := range attempts {
+		out = append(out, types.SourceAttempt{
+			Name:    attempt.name,
+			OK:      attempt.ok,
+			Count:   attempt.count,
+			Message: attempt.messageText(lang),
+		})
+	}
+	return out
+}
+
 // UpdateThrottle is called by the sampler with the CPU clock readings, since
-// those come from the CPU collector's PDH counters.
+// those come from the CPU collector's PDH counters. It records the case and the
+// numbers; the sentence is written when the state is requested.
 func (c *ThermalCollector) UpdateThrottle(currentMHz, baseMHz float64, busy bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if c.cpuTemp == nil {
 		c.throttling = false
-		c.throttleNote = "No temperature sensor responded, so throttling cannot be inferred."
+		c.throttle = throttleFacts{situation: throttleNoSensor}
 		return
 	}
 
 	if baseMHz <= 0 || currentMHz <= 0 {
 		c.throttling = false
-		c.throttleNote = "The processor does not report its clock speed."
+		c.throttle = throttleFacts{situation: throttleNoClock}
 		return
 	}
 
@@ -194,10 +400,13 @@ func (c *ThermalCollector) UpdateThrottle(currentMHz, baseMHz float64, busy bool
 	// Only meaningful while busy: an idle processor legitimately clocks down.
 	if busy && hot && ratio < 0.75 {
 		c.throttling = true
-		c.throttleNote = fmt.Sprintf(
-			"The processor is running at %.0f MHz against a %.0f MHz rating (%.0f%%) "+
-				"at %.0f°C, which indicates thermal throttling.",
-			currentMHz, baseMHz, ratio*100, *c.cpuTemp)
+		c.throttle = throttleFacts{
+			situation:  throttleThermal,
+			currentMHz: currentMHz,
+			baseMHz:    baseMHz,
+			ratio:      ratio,
+			tempC:      *c.cpuTemp,
+		}
 		return
 	}
 
@@ -206,26 +415,19 @@ func (c *ThermalCollector) UpdateThrottle(currentMHz, baseMHz float64, busy bool
 	// Phrasing matters here: a ratio above 100% is the boost clock working as
 	// intended, while a ratio below 100% is only suspicious when the processor
 	// is both busy and hot. Reporting "168% of its rating" told the user nothing.
+	facts := throttleFacts{currentMHz: currentMHz, baseMHz: baseMHz, tempC: *c.cpuTemp}
 	switch {
 	case ratio >= 1.02:
-		c.throttleNote = fmt.Sprintf(
-			"Running at %.0f MHz, above its %.0f MHz base clock, at %.0f°C. No throttling detected.",
-			currentMHz, baseMHz, *c.cpuTemp)
+		facts.situation = throttleAboveBase
 	case ratio >= 0.98:
-		c.throttleNote = fmt.Sprintf(
-			"Running at its %.0f MHz base clock at %.0f°C. No throttling detected.",
-			baseMHz, *c.cpuTemp)
+		facts.situation = throttleAtBase
 	case hot:
-		c.throttleNote = fmt.Sprintf(
-			"Running warm at %.0f°C, with the clock at %.0f MHz against a %.0f MHz base. "+
-				"Below base while hot — watch this over time.",
-			*c.cpuTemp, currentMHz, baseMHz)
+		facts.situation = throttleWarmBelowBase
 	default:
-		c.throttleNote = fmt.Sprintf(
-			"Clock is at %.0f MHz against a %.0f MHz base at %.0f°C. "+
-				"Clocking below base while idle is normal and is not throttling.",
-			currentMHz, baseMHz, *c.cpuTemp)
+		facts.situation = throttleIdleBelowBase
 	}
+	facts.ratio = ratio
+	c.throttle = facts
 }
 
 // thermalPressure maps the hottest reading to a word and a 0-100 score.
@@ -246,29 +448,29 @@ func thermalPressure(peak *float64) (string, int) {
 	}
 }
 
-// collectSensors probes each source in turn and records the outcome.
-func collectSensors() ([]types.SensorReading, []types.SourceAttempt) {
-	var readings []types.SensorReading
-	var attempts []types.SourceAttempt
+// collectSensors probes each source in turn and records the outcome as facts.
+func collectSensors() ([]thermalSensor, []thermalAttempt) {
+	var readings []thermalSensor
+	var attempts []thermalAttempt
 
 	// 1. ACPI thermal zone counter. This is the source that works on most
 	//    laptops without elevation.
 	if reading, err := winapi.QueryThermalZone(); err == nil {
-		readings = append(readings, types.SensorReading{
-			Label:  "Processor package",
-			Kind:   "cpu",
-			Value:  round1(reading.Celsius),
-			Unit:   "°C",
-			Source: reading.Source,
+		readings = append(readings, thermalSensor{
+			label:  labelProcessorPackage,
+			kind:   "cpu",
+			value:  round1(reading.Celsius),
+			unit:   "°C",
+			source: reading.Source,
 		})
-		attempts = append(attempts, types.SourceAttempt{
-			Name: "ACPI thermal zone counter", OK: true, Count: 1,
-			Message: fmt.Sprintf("%.1f°C", reading.Celsius),
+		attempts = append(attempts, thermalAttempt{
+			name: "ACPI thermal zone counter", ok: true, count: 1,
+			message: messageCelsius, value: reading.Celsius,
 		})
 	} else {
-		attempts = append(attempts, types.SourceAttempt{
-			Name: "ACPI thermal zone counter", OK: false,
-			Message: err.Error(),
+		attempts = append(attempts, thermalAttempt{
+			name: "ACPI thermal zone counter", ok: false,
+			message: messageError, err: err.Error(),
 		})
 	}
 
@@ -276,84 +478,91 @@ func collectSensors() ([]types.SensorReading, []types.SourceAttempt) {
 	//    present on some, so it is worth one cheap attempt.
 	if zones, err := winapi.QueryACPIWarmth(); err == nil && len(zones) > 0 {
 		for index, zone := range zones {
-			readings = append(readings, types.SensorReading{
-				Label:  fmt.Sprintf("ACPI zone %d", index+1),
-				Kind:   "cpu",
-				Value:  round1(zone),
-				Unit:   "°C",
-				Source: "MSAcpi_ThermalZoneTemperature",
+			readings = append(readings, thermalSensor{
+				label:  labelACPIZone,
+				zone:   index + 1,
+				kind:   "cpu",
+				value:  round1(zone),
+				unit:   "°C",
+				source: "MSAcpi_ThermalZoneTemperature",
 			})
 		}
-		attempts = append(attempts, types.SourceAttempt{
-			Name: "ACPI WMI thermal zones", OK: true, Count: len(zones),
-			Message: fmt.Sprintf("%d zone(s)", len(zones)),
+		attempts = append(attempts, thermalAttempt{
+			name: "ACPI WMI thermal zones", ok: true, count: len(zones),
+			message: messageZones,
 		})
 	} else {
-		message := "class not present on this system"
-		if err != nil {
-			message = err.Error()
+		attempt := thermalAttempt{
+			name: "ACPI WMI thermal zones", ok: false, message: messageNoClass,
 		}
-		attempts = append(attempts, types.SourceAttempt{
-			Name: "ACPI WMI thermal zones", OK: false, Message: message,
-		})
+		if err != nil {
+			attempt.message = messageError
+			attempt.err = err.Error()
+		}
+		attempts = append(attempts, attempt)
 	}
 
 	// 3. Storage device temperature, when the driver exposes it. SMART data is
 	//    read-only and needs no elevation on NVMe.
 	if disks, err := winapi.QueryStorageTemperature(); err == nil && len(disks) > 0 {
 		for _, disk := range disks {
-			readings = append(readings, types.SensorReading{
-				Label:  disk.Name,
-				Kind:   "storage",
-				Value:  round1(disk.Celsius),
-				Unit:   "°C",
-				Source: "Storage reliability counters",
+			readings = append(readings, thermalSensor{
+				label:  labelDeviceName,
+				name:   disk.Name,
+				kind:   "storage",
+				value:  round1(disk.Celsius),
+				unit:   "°C",
+				source: "Storage reliability counters",
 			})
 		}
-		attempts = append(attempts, types.SourceAttempt{
-			Name: "Storage reliability counters", OK: true, Count: len(disks),
-			Message: fmt.Sprintf("%d device(s)", len(disks)),
+		attempts = append(attempts, thermalAttempt{
+			name: "Storage reliability counters", ok: true, count: len(disks),
+			message: messageDevices,
 		})
 	} else {
-		message := "no device reported a temperature"
-		if err != nil {
-			message = err.Error()
+		attempt := thermalAttempt{
+			name: "Storage reliability counters", ok: false, message: messageNoDeviceTemperature,
 		}
-		attempts = append(attempts, types.SourceAttempt{
-			Name: "Storage reliability counters", OK: false, Message: message,
-		})
+		if err != nil {
+			attempt.message = messageError
+			attempt.err = err.Error()
+		}
+		attempts = append(attempts, attempt)
 	}
 
 	// 4. Fans. Windows has no general fan API; the WMI class exists but almost
 	//    never returns data on consumer hardware.
 	if fans, err := winapi.QueryFanSpeed(); err == nil && len(fans) > 0 {
 		for _, fan := range fans {
-			readings = append(readings, types.SensorReading{
-				Label:  fan.Name,
-				Kind:   "fan",
-				Value:  round1(fan.RPM),
-				Unit:   "RPM",
-				Source: "Win32_Fan",
+			readings = append(readings, thermalSensor{
+				label:  labelDeviceName,
+				name:   fan.Name,
+				kind:   "fan",
+				value:  round1(fan.RPM),
+				unit:   "RPM",
+				source: "Win32_Fan",
 			})
 		}
-		attempts = append(attempts, types.SourceAttempt{
-			Name: "Fan speed (Win32_Fan)", OK: true, Count: len(fans),
+		attempts = append(attempts, thermalAttempt{
+			name: "Fan speed (Win32_Fan)", ok: true, count: len(fans),
+			message: messageNone,
 		})
 	} else {
-		message := "no fan reports a speed"
-		if err != nil {
-			message = err.Error()
+		attempt := thermalAttempt{
+			name: "Fan speed (Win32_Fan)", ok: false, message: messageNoFanSpeed,
 		}
-		attempts = append(attempts, types.SourceAttempt{
-			Name: "Fan speed (Win32_Fan)", OK: false, Message: message,
-		})
+		if err != nil {
+			attempt.message = messageError
+			attempt.err = err.Error()
+		}
+		attempts = append(attempts, attempt)
 	}
 
 	sort.SliceStable(readings, func(i, j int) bool {
-		if readings[i].Kind != readings[j].Kind {
-			return kindRank(readings[i].Kind) < kindRank(readings[j].Kind)
+		if readings[i].kind != readings[j].kind {
+			return kindRank(readings[i].kind) < kindRank(readings[j].kind)
 		}
-		return readings[i].Value > readings[j].Value
+		return readings[i].value > readings[j].value
 	})
 
 	return readings, attempts

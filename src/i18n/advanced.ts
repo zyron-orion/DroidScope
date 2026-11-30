@@ -442,6 +442,19 @@ export const advancedEn: Record<string, string> = {
   'adv.summary.findingsMany': '{n} findings on the latest diagnosis.',
   'adv.summary.limitingLook': '{factor} looks like the limiting factor.',
   'adv.summary.report': 'Report',
+
+  // Application roles inferred from the executable name. The engine sends a
+  // stable identifier; the label is translated here so it can match the rest of
+  // the interface.
+  'adv.apps.category.browser': 'Browser',
+  'adv.apps.category.development': 'Development',
+  'adv.apps.category.runtime': 'Runtime',
+  'adv.apps.category.game': 'Game',
+  'adv.apps.category.media': 'Media',
+  'adv.apps.category.communication': 'Communication',
+  'adv.apps.category.security': 'Security',
+  'adv.apps.category.windows': 'Windows',
+  'adv.apps.category.application': 'Application',
 }
 
 export const advancedFa: Record<string, string> = {
@@ -874,4 +887,16 @@ export const advancedFa: Record<string, string> = {
   'adv.summary.findingsMany': '{n} یافته در آخرین تشخیص.',
   'adv.summary.limitingLook': '{factor} به‌نظر عامل محدودکننده است.',
   'adv.summary.report': 'گزارش',
+
+  // نقش برنامه‌ها که از نام فایل اجرایی استنباط می‌شود؛ موتور فقط شناسهٔ ثابت
+  // می‌فرستد و برچسب اینجا ترجمه می‌شود.
+  'adv.apps.category.browser': 'مرورگر',
+  'adv.apps.category.development': 'توسعه',
+  'adv.apps.category.runtime': 'زمان اجرا',
+  'adv.apps.category.game': 'بازی',
+  'adv.apps.category.media': 'رسانه',
+  'adv.apps.category.communication': 'ارتباطات',
+  'adv.apps.category.security': 'امنیت',
+  'adv.apps.category.windows': 'ویندوز',
+  'adv.apps.category.application': 'برنامه',
 }

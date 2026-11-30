@@ -87,16 +87,24 @@ bundled font is the standard Vazirmatn build rather than its `FD`
 (Farsi-digits) variant.
 
 The interface chrome — navigation, headings, tabs, metric labels, table headers,
-buttons and the state messages — is fully translated. Long explanatory text
-written by the Go engines (diagnosis findings, health advice, thermal notes,
-profile descriptions) is still English: translating it properly means having the
-backend return message keys instead of prose, which is not done yet. Those
-passages appear in English inside the Persian interface rather than being
-machine-translated, so nothing reads as broken half-Persian.
+buttons and the state messages — is fully translated. So is the analysis prose:
+the Go engines render every finding, evidence line, piece of advice, thermal
+note, health explanation and profile description through a message catalog in
+`internal/i18n`, interpolating the same measured values into both languages. A
+Persian page therefore contains no English sentences.
 
-Translations live in `src/i18n/`: `core` strings in `index.ts`, the monitor views
-in `pages.ts`, the analysis views in `advanced.ts`. A missing Persian key falls
-back to English at runtime.
+The one exception is the diagnostic **PDF report**, which is always written in
+English. The hand-written PDF encoder carries WinAnsi text only, so rendering
+Persian there would produce a broken file rather than a translated one. The
+report is an archival document, and it stays in the language its reader can
+verify against the numbers.
+
+Translations live in two places: interface strings in `src/i18n/` (`core` in
+`index.ts`, the monitor views in `pages.ts`, the analysis views in
+`advanced.ts`), and engine sentences in `internal/i18n/` next to the code that
+produces them. A missing Persian key falls back to English at runtime, and a
+test enforces that every English message has a Persian one which interpolates
+the same values.
 
 | # | Capability | What it actually does | Page |
 | --- | --- | --- | --- |
@@ -338,6 +346,9 @@ internal/store/             SQLite persistence
   store.go                  Schema, batching, retention
   query.go                  Ranges, rollup, settings, findings
   apps.go                   Application profile storage
+internal/i18n/              Every sentence the engines write, in both languages
+  i18n.go                   Lang, lookup, interpolation, digit-safe formatting
+  detective.go, health.go, ...   One catalog file per engine
 internal/report/            PDF generation
   pdf.go                    PDF 1.4 writer and text layout
   report.go                 Report sections
