@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 )
 
@@ -176,7 +177,7 @@ func fixture() Data {
 func TestGenerateProducesValidPDF(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "report.pdf")
 
-	result, err := Generate(fixture(), DefaultOptions(), path)
+	result, err := Generate(fixture(), DefaultOptions(), path, i18n.EN)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -228,7 +229,7 @@ func TestGenerateProducesValidPDF(t *testing.T) {
 func TestGenerateIncludesRealValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "report.pdf")
 
-	if _, err := Generate(fixture(), DefaultOptions(), path); err != nil {
+	if _, err := Generate(fixture(), DefaultOptions(), path, i18n.EN); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 	content, err := os.ReadFile(path)
@@ -253,13 +254,13 @@ func TestGenerateHonoursOptions(t *testing.T) {
 	dir := t.TempDir()
 
 	full := filepath.Join(dir, "full.pdf")
-	fullResult, err := Generate(fixture(), DefaultOptions(), full)
+	fullResult, err := Generate(fixture(), DefaultOptions(), full, i18n.EN)
 	if err != nil {
 		t.Fatalf("generate full: %v", err)
 	}
 
 	lean := filepath.Join(dir, "lean.pdf")
-	leanResult, err := Generate(fixture(), Options{}, lean)
+	leanResult, err := Generate(fixture(), Options{}, lean, i18n.EN)
 	if err != nil {
 		t.Fatalf("generate lean: %v", err)
 	}
@@ -288,7 +289,7 @@ func TestGenerateHonoursOptions(t *testing.T) {
 func TestGenerateHandlesEmptyData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "empty.pdf")
 
-	result, err := Generate(Data{Generated: time.Now()}, DefaultOptions(), path)
+	result, err := Generate(Data{Generated: time.Now()}, DefaultOptions(), path, i18n.EN)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -311,7 +312,7 @@ func TestGenerateHandlesEmptyData(t *testing.T) {
 func TestGenerateCreatesMissingFolder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "deeper", "report.pdf")
 
-	result, err := Generate(fixture(), DefaultOptions(), path)
+	result, err := Generate(fixture(), DefaultOptions(), path, i18n.EN)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -327,7 +328,7 @@ func TestGenerateReportsUnwritablePath(t *testing.T) {
 	// A directory cannot be opened as a file, so this must fail cleanly.
 	dir := t.TempDir()
 
-	result, err := Generate(fixture(), DefaultOptions(), dir)
+	result, err := Generate(fixture(), DefaultOptions(), dir, i18n.EN)
 	if err == nil {
 		t.Fatal("expected an error writing to a directory path")
 	}
@@ -347,7 +348,7 @@ func TestDegreeSignIsEncodedAsWinAnsi(t *testing.T) {
 
 	// The fixture already carries a 63.5 °C thermal reading, which the thermal
 	// section prints with its unit.
-	if _, err := Generate(fixture(), DefaultOptions(), path); err != nil {
+	if _, err := Generate(fixture(), DefaultOptions(), path, i18n.EN); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 
@@ -428,7 +429,7 @@ func TestGenerateSurvivesHostileText(t *testing.T) {
 	data.Diagnosis.Findings[0].Title = "خطای تست"
 
 	path := filepath.Join(t.TempDir(), "hostile.pdf")
-	result, err := Generate(data, DefaultOptions(), path)
+	result, err := Generate(data, DefaultOptions(), path, i18n.EN)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}

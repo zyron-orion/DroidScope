@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"droidscope/internal/i18n"
@@ -73,7 +74,7 @@ func main() {
 	}
 	st.StartFlusher()
 
-	sampler := monitor.NewSampler("0.2.0", "snapshot", false)
+	sampler := monitor.NewSampler("0.3.0", "snapshot", false)
 	sampler.AttachStore(st)
 	sampler.Start(context.Background())
 	defer sampler.Close()
@@ -115,36 +116,44 @@ func main() {
 		os.Stdout.Write(buffer.Bytes())
 	}
 
-	// An optional fourth argument produces a diagnostic report through exactly
-	// the same path app.go uses, so the PDF can be verified against live data.
-	// The report is deliberately English: the PDF encoder only carries WinAnsi.
+	// An optional fourth argument produces diagnostic reports through exactly
+	// the same path app.go uses, so the PDF can be verified against live data:
+	// one in English and one in Persian, side by side.
 	if len(os.Args) > 4 {
-		data := report.Data{
-			Generated:  time.Now(),
-			App:        sampler.App(),
-			Overview:   sampler.Overview(),
-			Hardware:   sampler.Hardware(string(i18n.EN)),
-			Processes:  sampler.Processes(),
-			Diagnosis:  sampler.Diagnosis(string(i18n.EN)),
-			Bottleneck: sampler.Bottleneck(string(i18n.EN)),
-			Health:     sampler.Health(string(i18n.EN)),
-			Thermal:    sampler.Thermal(string(i18n.EN)),
-			Network:    sampler.NetworkDetail(string(i18n.EN)),
-			Apps:       sampler.Fingerprints(string(i18n.EN)).Apps,
-			Timeline:   sampler.Timeline("24h"),
-			Leaks:      sampler.Leaks(string(i18n.EN)),
-		}
-		stats := sampler.StorageStats(string(i18n.EN))
-		data.StorePath = stats.Path
-		data.StoreSize = stats.SizeBytes
-		data.SampleCount = stats.SampleCount
+		for _, language := range []i18n.Lang{i18n.EN, i18n.FA} {
+			lang := string(language)
+			data := report.Data{
+				Generated:  time.Now(),
+				App:        sampler.App(),
+				Overview:   sampler.Overview(),
+				Hardware:   sampler.Hardware(lang),
+				Processes:  sampler.Processes(),
+				Diagnosis:  sampler.Diagnosis(lang),
+				Bottleneck: sampler.Bottleneck(lang),
+				Health:     sampler.Health(lang),
+				Thermal:    sampler.Thermal(lang),
+				Network:    sampler.NetworkDetail(lang),
+				Apps:       sampler.Fingerprints(lang).Apps,
+				Timeline:   sampler.Timeline("24h"),
+				Leaks:      sampler.Leaks(lang),
+			}
+			stats := sampler.StorageStats(lang)
+			data.StorePath = stats.Path
+			data.StoreSize = stats.SizeBytes
+			data.SampleCount = stats.SampleCount
 
-		result, err := report.Generate(data, report.DefaultOptions(), os.Args[4])
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "report:", err)
-			os.Exit(1)
+			path := os.Args[4]
+			if language == i18n.FA {
+				path = strings.TrimSuffix(path, ".pdf") + "-fa.pdf"
+			}
+
+			result, err := report.Generate(data, report.DefaultOptions(), path, language)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "report:", err)
+				os.Exit(1)
+			}
+			fmt.Printf("report: %s (%d bytes, %d pages, %d sections)\n",
+				result.Path, result.Bytes, result.Pages, result.Sections)
 		}
-		fmt.Printf("report: %s (%d bytes, %d pages, %d sections)\n",
-			result.Path, result.Bytes, result.Pages, result.Sections)
 	}
 }

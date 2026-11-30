@@ -256,19 +256,19 @@ func (a *App) GenerateReport(options types.ReportOptions, path string) types.Rep
 		Generated:  time.Now(),
 		App:        a.sampler.App(),
 		Overview:   a.sampler.Overview(),
-		Hardware:   a.sampler.Hardware(string(i18n.EN)),
+		Hardware:   a.sampler.Hardware(a.language()),
 		Processes:  a.sampler.Processes(),
-		Diagnosis:  a.sampler.Diagnosis(string(i18n.EN)),
-		Bottleneck: a.sampler.Bottleneck(string(i18n.EN)),
-		Health:     a.sampler.Health(string(i18n.EN)),
-		Thermal:    a.sampler.Thermal(string(i18n.EN)),
-		Network:    a.sampler.NetworkDetail(string(i18n.EN)),
-		Apps:       a.sampler.Fingerprints(string(i18n.EN)).Apps,
+		Diagnosis:  a.sampler.Diagnosis(a.language()),
+		Bottleneck: a.sampler.Bottleneck(a.language()),
+		Health:     a.sampler.Health(a.language()),
+		Thermal:    a.sampler.Thermal(a.language()),
+		Network:    a.sampler.NetworkDetail(a.language()),
+		Apps:       a.sampler.Fingerprints(a.language()).Apps,
 		Timeline:   a.sampler.Timeline("24h"),
-		Leaks:      a.sampler.Leaks(string(i18n.EN)),
+		Leaks:      a.sampler.Leaks(a.language()),
 	}
 
-	stats := a.sampler.StorageStats(string(i18n.EN))
+	stats := a.sampler.StorageStats(a.language())
 	data.StorePath = stats.Path
 	data.StoreSize = stats.SizeBytes
 	data.SampleCount = stats.SampleCount
@@ -280,7 +280,7 @@ func (a *App) GenerateReport(options types.ReportOptions, path string) types.Rep
 		IncludeNetwork:  options.IncludeNetwork,
 		IncludeHealth:   options.IncludeHealth,
 		IncludeProcs:    options.IncludeProcs,
-	}, path)
+	}, path, i18n.Normalize(a.language()))
 
 	if err != nil {
 		return types.ReportResult{Error: err.Error()}

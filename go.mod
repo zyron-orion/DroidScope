@@ -3,9 +3,11 @@ module droidscope
 go 1.27
 
 require (
+	github.com/go-text/typesetting v0.3.5
 	github.com/shirou/gopsutil/v4 v4.26.10
 	github.com/wailsapp/wails/v2 v2.17.1
 	github.com/yusufpapurcu/wmi v1.2.4
+	golang.org/x/image v0.41.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.39.1
 )

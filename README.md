@@ -93,11 +93,15 @@ note, health explanation and profile description through a message catalog in
 `internal/i18n`, interpolating the same measured values into both languages. A
 Persian page therefore contains no English sentences.
 
-The one exception is the diagnostic **PDF report**, which is always written in
-English. The hand-written PDF encoder carries WinAnsi text only, so rendering
-Persian there would produce a broken file rather than a translated one. The
-report is an archival document, and it stays in the language its reader can
-verify against the numbers.
+The diagnostic **PDF report follows the same language**. English documents keep
+the compact built-in Helvetica faces. Persian documents embed Vazirmatn and are
+laid out right-to-left: the same shaping stack the interface relies on is
+implemented in `internal/report/pdf_font.go` (bidi segmentation, a pure-Go
+HarfBuzz port, a Type0 font with a ToUnicode map), so the printed page has
+joined letters, correct order and Latin digits. Document metadata stays English
+so the file stays searchable in file managers. One property of right-to-left PDF
+text layers remains: copying a Persian paragraph may return its letters in
+visual order, while the page itself reads correctly.
 
 Translations live in two places: interface strings in `src/i18n/` (`core` in
 `index.ts`, the monitor views in `pages.ts`, the analysis views in
@@ -171,7 +175,7 @@ wails build
 iscc installer\DroidScope.iss
 ```
 
-That writes `installer\Output\DroidScope-0.2.0-Setup.exe`. The script checks for the
+That writes `installer\Output\DroidScope-0.3.0-Setup.exe`. The script checks for the
 WebView2 runtime and warns rather than blocking, creates Start Menu and optional
 desktop shortcuts, launches the app afterwards, and removes the database on
 uninstall.
@@ -351,6 +355,8 @@ internal/i18n/              Every sentence the engines write, in both languages
   detective.go, health.go, ...   One catalog file per engine
 internal/report/            PDF generation
   pdf.go                    PDF 1.4 writer and text layout
+  pdf_font.go               Embedded Vazirmatn, bidi and shaping for RTL reports
+  fonts/                    The two TrueType faces and their OFL licence
   report.go                 Report sections
 src/services/backend.ts     Typed bridge to the Go methods
 src/hooks/                  Polling hooks over that bridge

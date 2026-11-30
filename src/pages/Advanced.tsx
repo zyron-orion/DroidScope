@@ -75,6 +75,28 @@ const categoryKeys: Record<string, string> = {
 }
 const categoryLabel = (t: Translate, value: string) => categoryKeys[value] ? t(categoryKeys[value]) : value
 
+// TCP states come from the kernel as fixed English identifiers; the table shows
+// a translated label with the same meaning.
+const tcpStateKeys: Record<string, string> = {
+  Established: 'adv.network.state.established', Listen: 'adv.network.state.listen',
+  Listening: 'adv.network.state.listen', SynSent: 'adv.network.state.synSent',
+  SynRecv: 'adv.network.state.synRecv', FinWait1: 'adv.network.state.finWait1',
+  FinWait2: 'adv.network.state.finWait2', TimeWait: 'adv.network.state.timeWait',
+  CloseWait: 'adv.network.state.closeWait', LastAck: 'adv.network.state.lastAck',
+  Closing: 'adv.network.state.closing', Closed: 'adv.network.state.closed',
+  DeleteTCB: 'adv.network.state.deleteTcb', Unknown: 'adv.network.state.unknown',
+}
+const tcpStateLabel = (t: Translate, value: string) => tcpStateKeys[value] ? t(tcpStateKeys[value]) : value
+
+/** The latency source is either "Gateway <address>", a bare address, or
+ *  "unreachable" — the first is our own word, the rest are data. */
+const latencySourceLabel = (t: Translate, value: string) => {
+  if (!value) return t('adv.network.notMeasured')
+  if (value === 'unreachable') return t('adv.network.unreachable')
+  if (value.startsWith('Gateway ')) return t('adv.network.viaGateway', { address: value.slice('Gateway '.length) })
+  return value
+}
+
 const sensorKindKeys: Record<string, string> = {
   cpu: 'adv.sensorKind.cpu', gpu: 'adv.sensorKind.gpu', storage: 'adv.sensorKind.storage',
   motherboard: 'adv.sensorKind.motherboard', fan: 'adv.sensorKind.fan',
@@ -429,7 +451,7 @@ export function NetworkDetectivePage() {
     <div className="stats-grid">
       <div className="metric-card"><span className="metric-icon blue"><ArrowDown size={20} /></span><div><span>{t('adv.network.download')}</span><strong>{download.value} <small>{download.unit}</small></strong><em>{data.activeAdapter || t('adv.network.noAdapter')}</em></div></div>
       <div className="metric-card"><span className="metric-icon purple"><ArrowUp size={20} /></span><div><span>{t('adv.network.upload')}</span><strong>{upload.value} <small>{upload.unit}</small></strong><em>{t('adv.network.sentSinceBoot', { amount: formatBytes(data.totalSent) })}</em></div></div>      <div className="metric-card"><span className="metric-icon teal"><Network size={20} /></span><div><span>{t('adv.network.tcpEndpoints')}</span><strong>{data.connectionCount}</strong><em>{t('adv.network.establishedListening', { established: data.established, listening: data.listening })}</em></div></div>
-      <div className="metric-card"><span className="metric-icon green"><Gauge size={20} /></span><div><span>{t('adv.network.latency')}</span><strong>{data.latencyMs === null ? '—' : Math.round(data.latencyMs)} <small>ms</small></strong><em>{data.latencySource || t('adv.network.notMeasured')}</em></div></div>
+      <div className="metric-card"><span className="metric-icon green"><Gauge size={20} /></span><div><span>{t('adv.network.latency')}</span><strong>{data.latencyMs === null ? '—' : Math.round(data.latencyMs)} <small>ms</small></strong><em>{latencySourceLabel(t, data.latencySource)}</em></div></div>
     </div>
 
     <Panel title={t('adv.network.usageTitle')} subtitle={t('adv.network.usageSubtitle')}>
@@ -455,7 +477,7 @@ export function NetworkDetectivePage() {
           <td>{entry.protocol}</td>
           <td className="conn-addr">{entry.localAddr}:{entry.localPort}</td>
           <td className="conn-addr">{entry.remoteAddr ? `${entry.remoteAddr}:${entry.remotePort}` : '—'}</td>
-          <td><span className={stateClass(entry.state)}>{entry.state}</span></td>
+          <td><span className={stateClass(entry.state)}>{tcpStateLabel(t, entry.state)}</span></td>
         </tr>)}
       </tbody></table></div> : <EmptyState title={t('adv.network.noMatch')} detail={t('adv.network.noMatchDetail')} />}
       {connections.length > 300 && <p style={{ margin: '8px 0 0', color: 'var(--muted-2)', fontSize: 9 }}>{t('adv.network.showingFirst', { shown: 300, total: connections.length })}</p>}

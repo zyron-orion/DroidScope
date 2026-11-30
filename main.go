@@ -17,7 +17,7 @@ var assets embed.FS
 
 // version and build are set at link time by the build script.
 var (
-	version = "0.2.0"
+	version = "0.3.0"
 	build   = "dev"
 )
 

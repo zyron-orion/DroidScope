@@ -1,12 +1,13 @@
 package report
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
+	"droidscope/internal/i18n"
 	"droidscope/internal/types"
 )
 
@@ -53,14 +54,23 @@ func DefaultOptions() Options {
 	}
 }
 
-// Generate writes a PDF report and returns its path and size.
-func Generate(data Data, options Options, path string) (types.ReportResult, error) {
+// Generate writes a PDF report in lang and returns its path and size.
+//
+// Every word comes from the message catalog, so the document speaks the
+// interface language; newPDF switches on the Persian font and the
+// right-to-left row builders when that language is FA.
+//
+// The info dictionary is the one part that stays English. A PDF literal string
+// has no UTF-8 form, and the sanitizer that keeps the standard fonts intact
+// would turn a Persian title into a run of spaces, so the metadata uses the
+// English keys while the visible cover uses the localized ones.
+func Generate(data Data, options Options, path string, lang i18n.Lang) (types.ReportResult, error) {
 	result := types.ReportResult{Generated: time.Now().Unix()}
 
 	if path == "" {
 		defaultPath, err := DefaultPath()
 		if err != nil {
-			result.Error = err.Error()
+			result.Error = i18n.T(lang, "report.error.home", i18n.Args("error", err.Error()))
 			return result, err
 		}
 		path = defaultPath
@@ -68,64 +78,65 @@ func Generate(data Data, options Options, path string) (types.ReportResult, erro
 
 	if dir := filepath.Dir(path); dir != "" {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			result.Error = fmt.Sprintf("create report folder: %v", err)
+			result.Error = i18n.T(lang, "report.error.folder", i18n.Args("error", err.Error()))
 			return result, err
 		}
 	}
 
 	doc := newPDF(
-		fmt.Sprintf("DroidScope Diagnostic Report - %s", data.Overview.System.Hostname),
-		"DroidScope",
-		"System diagnostic report generated locally",
+		i18n.T(i18n.EN, "report.meta.title", i18n.Args("hostname", data.Overview.System.Hostname)),
+		i18n.T(i18n.EN, "report.meta.author", nil),
+		i18n.T(i18n.EN, "report.meta.subject", nil),
+		lang,
 	)
 
 	sections := 0
-	writeCover(doc, data)
+	writeCover(doc, data, lang)
 	sections++
 
-	writeHealth(doc, data)
+	writeHealth(doc, data, lang)
 	sections++
 
-	writeDiagnosis(doc, data)
+	writeDiagnosis(doc, data, lang)
 	sections++
 
-	writeBottleneck(doc, data)
+	writeBottleneck(doc, data, lang)
 	sections++
 
 	if options.IncludeProcs {
-		writeProcesses(doc, data)
+		writeProcesses(doc, data, lang)
 		sections++
 	}
 
 	if options.IncludeThermal {
-		writeThermal(doc, data)
+		writeThermal(doc, data, lang)
 		sections++
 	}
 
 	if options.IncludeNetwork {
-		writeNetwork(doc, data)
+		writeNetwork(doc, data, lang)
 		sections++
 	}
 
 	if options.IncludeTimeline {
-		writeTimeline(doc, data)
+		writeTimeline(doc, data, lang)
 		sections++
 	}
 
 	if options.IncludeApps {
-		writeApps(doc, data)
+		writeApps(doc, data, lang)
 		sections++
 	}
 
-	writeHardware(doc, data)
+	writeHardware(doc, data, lang)
 	sections++
 
-	writeProvenance(doc, data)
+	writeProvenance(doc, data, lang)
 	sections++
 
 	content := doc.build()
 	if err := os.WriteFile(path, content, 0o644); err != nil {
-		result.Error = fmt.Sprintf("write report: %v", err)
+		result.Error = i18n.T(lang, "report.error.write", i18n.Args("error", err.Error()))
 		return result, err
 	}
 
@@ -146,117 +157,164 @@ func Generate(data Data, options Options, path string) (types.ReportResult, erro
 func DefaultPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("locate home folder: %w", err)
+		return "", err
 	}
 
 	dir := filepath.Join(home, "Documents", "DroidScope Reports")
-	name := fmt.Sprintf("DroidScope-%s.pdf", time.Now().Format("2006-01-02-1504"))
+	name := "DroidScope-" + time.Now().Format("2006-01-02-1504") + ".pdf"
 	return filepath.Join(dir, name), nil
 }
 
-func writeCover(doc *pdf, data Data) {
+func writeCover(doc *pdf, data Data, lang i18n.Lang) {
 	system := data.Overview.System
 
 	doc.y -= 10
-	doc.text("DroidScope", 26, true, 0.08, 0)
+	doc.text(i18n.T(lang, "report.cover.title", nil), 26, true, 0.08, 0)
 	doc.y -= 2
-	doc.text("System Diagnostic Report", 15, false, 0.35, 0)
+	doc.text(i18n.T(lang, "report.cover.subtitle", nil), 15, false, 0.35, 0)
 	doc.y -= 8
 	doc.rule(1.2, 0.15)
 	doc.y -= 4
 
 	doc.text(system.Hostname, 13, true, 0.15, 0)
-	doc.text(fmt.Sprintf("Generated %s", data.Generated.Format("2 January 2006 at 15:04")),
+	doc.text(i18n.T(lang, "report.cover.generated",
+		i18n.Args("date", reportDate(lang, data.Generated), "time", data.Generated.Format("15:04"))),
 		8.5, false, 0.45, 0)
 
 	doc.y -= 6
-	doc.paragraph("This report was produced entirely on this machine. DroidScope makes no "+
-		"network requests and uploads nothing; every value below was read from Windows "+
-		"performance counters, WMI classes and the kernel process table at the time shown. "+
-		"Where a sensor or data source was unavailable, the report says so rather than "+
-		"supplying an estimate.", 8.5, 0.35)
+	doc.paragraph(i18n.T(lang, "report.cover.localNote", nil), 8.5, 0.35)
 
 	doc.y -= 4
-	doc.kv("Application version", data.App.Version)
-	doc.kv("Build", data.App.Build)
-	doc.kv("Runtime", data.App.Runtime)
-	doc.kv("Elevation", elevationText(data.App.Elevated))
-	doc.kv("Session started", data.App.StartedAt)
+	doc.kv(i18n.T(lang, "report.cover.kv.appVersion", nil), data.App.Version)
+	doc.kv(i18n.T(lang, "report.cover.kv.build", nil), data.App.Build)
+	doc.kv(i18n.T(lang, "report.cover.kv.runtime", nil), data.App.Runtime)
+	doc.kv(i18n.T(lang, "report.cover.kv.elevation", nil), elevationText(lang, data.App.Elevated))
+	doc.kv(i18n.T(lang, "report.cover.kv.sessionStarted", nil), data.App.StartedAt)
 }
 
-func elevationText(elevated bool) string {
+func elevationText(lang i18n.Lang, elevated bool) string {
 	if elevated {
-		return "Administrator"
+		return i18n.T(lang, "report.cover.elevation.administrator", nil)
 	}
-	return "Standard user"
+	return i18n.T(lang, "report.cover.elevation.standard", nil)
 }
 
-func writeHealth(doc *pdf, data Data) {
+// reportDate formats the cover timestamp. The Persian document uses an ISO
+// date because a day-month-year string contains spaces and separate runs, which
+// the bidi algorithm reorders inside a right-to-left sentence. An ISO date is a
+// single left-to-right token and keeps its order. The English wording stays
+// exactly what it was.
+func reportDate(lang i18n.Lang, value time.Time) string {
+	if lang == i18n.FA {
+		return value.Format("2006-01-02")
+	}
+	return value.Format("2 January 2006")
+}
+
+// reportDateTime is the full timestamp shown in the provenance table.
+func reportDateTime(lang i18n.Lang, value time.Time) string {
+	if lang == i18n.FA {
+		return value.Format("2006-01-02 15:04:05")
+	}
+	return value.Format("2 January 2006 at 15:04:05")
+}
+
+// reportShortDate labels one point of the stored history. A space separates the
+// two number runs, and the bidi algorithm keeps a space between numbers inside
+// the same left-to-right run; a "T" separator would instead split them into a
+// number run and a text run, which the right-to-left paragraph reorders.
+func reportShortDate(lang i18n.Lang, value time.Time) string {
+	if lang == i18n.FA {
+		return value.Format("2006-01-02 15:04")
+	}
+	return value.Format("2 Jan 15:04")
+}
+
+func writeHealth(doc *pdf, data Data, lang i18n.Lang) {
 	health := data.Health
 
-	doc.heading("System health score")
-	doc.text(fmt.Sprintf("%d / 100", health.Score), 22, true, 0.1, 0)
-	doc.text(fmt.Sprintf("%s — %s", health.Grade, health.GradeNote), 9, false, 0.3, 0)
+	doc.heading(i18n.T(lang, "report.health.heading", nil))
+	if lang == i18n.FA {
+		// Vazirmatn rises higher above the baseline than Helvetica, so a 22 pt
+		// line placed right under the heading would overprint it. The English
+		// layout keeps its original spacing.
+		doc.y -= 9
+	}
+	doc.text(i18n.T(lang, "report.health.score", i18n.Args("score", health.Score)),
+		22, true, 0.1, 0)
+	doc.text(i18n.T(lang, "report.health.grade", i18n.Args(
+		"grade", i18n.Label(lang, "grade", health.Grade),
+		"note", health.GradeNote)), 9, false, 0.3, 0)
 	doc.y -= 2
-	doc.paragraph(fmt.Sprintf("Scored from %d of %d categories; confidence %s. "+
-		"Categories without usable data are excluded and their weight is redistributed, "+
-		"so a missing sensor never lowers the score.",
-		health.Available, health.Total, health.Confidence), 8, 0.4)
+	doc.paragraph(i18n.T(lang, "report.health.scoredFrom", i18n.Args(
+		"available", health.Available,
+		"total", health.Total,
+		"confidence", i18n.Label(lang, "confidence", health.Confidence))), 8, 0.4)
 
 	doc.y -= 2
+	unavailable := i18n.T(lang, "report.health.categoryUnavailable", nil)
 	for _, category := range health.Categories {
 		label := category.Label
 		if !category.Available {
 			doc.textAt(contentLeft, doc.y, label, 8.5, false, 0.45)
-			doc.textAt(contentLeft+150, doc.y, "not available", 8.5, false, 0.55)
+			doc.textAt(contentLeft+150, doc.y, unavailable, 8.5, false, 0.55)
 			doc.y -= 14
 			continue
 		}
 		doc.textAt(contentLeft, doc.y, label, 8.5, false, 0.2)
-		doc.textAt(contentLeft+150, doc.y, fmt.Sprintf("%d", category.Score), 8.5, true, 0.15)
+		doc.textAt(contentLeft+150, doc.y, i18n.Num(category.Score), 8.5, true, 0.15)
 		doc.bar(float64(category.Score)/100, 0.25)
 	}
 
 	if len(health.TopIssues) > 0 {
 		doc.y -= 2
-		doc.subheading("What lowered the score")
+		doc.subheading(i18n.T(lang, "report.health.issuesHeading", nil))
 		for _, issue := range health.TopIssues {
 			doc.bullet(issue)
 		}
 	}
 
 	if len(health.Advice) > 0 {
-		doc.subheading("Recommended actions")
+		doc.subheading(i18n.T(lang, "report.health.adviceHeading", nil))
 		for _, advice := range health.Advice {
 			doc.bullet(advice)
 		}
 	}
 }
 
-func writeDiagnosis(doc *pdf, data Data) {
+func writeDiagnosis(doc *pdf, data Data, lang i18n.Lang) {
 	diagnosis := data.Diagnosis
 
-	doc.heading("Detected issues")
+	doc.heading(i18n.T(lang, "report.diagnosis.heading", nil))
 	doc.text(diagnosis.Headline, 11, true, 0.15, 0)
 	doc.paragraph(diagnosis.Summary, 8.5, 0.4)
-	doc.text(fmt.Sprintf("%d checks evaluated, %d flagged something.",
-		diagnosis.RulesRun, diagnosis.RulesFired), 8, false, 0.5, 0)
+	doc.text(i18n.T(lang, "report.diagnosis.checksSummary", i18n.Args(
+		"checks", diagnosis.RulesRun,
+		"flagged", diagnosis.RulesFired)), 8, false, 0.5, 0)
 	doc.y -= 4
 
 	if len(diagnosis.Findings) == 0 {
-		doc.paragraph("No issues were detected on the sample used for this report.", 8.5, 0.4)
+		doc.paragraph(i18n.T(lang, "report.diagnosis.none", nil), 8.5, 0.4)
 		return
 	}
+
+	// The severity ids are lowercase because the interface compares them; the
+	// document prints them upper-cased, and upper() leaves the Persian label
+	// alone because that script has no case.
+	evidenceLabel := i18n.T(lang, "report.diagnosis.evidenceLabel", nil)
+	adviceLabel := i18n.T(lang, "report.diagnosis.adviceLabel", nil)
 
 	for index, finding := range diagnosis.Findings {
 		if index > 0 {
 			doc.y -= 3
 		}
 		doc.ensureSpace(60)
-		doc.text(fmt.Sprintf("[%s] %s", upper(finding.Severity), finding.Title), 9.5, true, 0.12, 0)
+		doc.text(i18n.T(lang, "report.diagnosis.findingTitle", i18n.Args(
+			"severity", upper(i18n.Label(lang, "severity", finding.Severity)),
+			"title", finding.Title)), 9.5, true, 0.12, 0)
 		doc.paragraph(finding.Detail, 8, 0.35)
 		if len(finding.Evidence) > 0 {
-			doc.text("Evidence:", 7.5, true, 0.45, 6)
+			doc.text(evidenceLabel, 7.5, true, 0.45, 6)
 			for _, evidence := range finding.Evidence {
 				for _, line := range wrap("- "+evidence, 7.5, contentWidth-14) {
 					doc.text(line, 7.5, false, 0.45, 10)
@@ -264,7 +322,7 @@ func writeDiagnosis(doc *pdf, data Data) {
 			}
 		}
 		if finding.Advice != "" {
-			doc.text("Suggested action:", 7.5, true, 0.45, 6)
+			doc.text(adviceLabel, 7.5, true, 0.45, 6)
 			for _, line := range wrap(finding.Advice, 7.5, contentWidth-14) {
 				doc.text(line, 7.5, false, 0.4, 10)
 			}
@@ -273,51 +331,62 @@ func writeDiagnosis(doc *pdf, data Data) {
 	}
 }
 
-func writeBottleneck(doc *pdf, data Data) {
+func writeBottleneck(doc *pdf, data Data, lang i18n.Lang) {
 	verdict := data.Bottleneck
 
-	doc.heading("Bottleneck analysis")
+	doc.heading(i18n.T(lang, "report.bottleneck.heading", nil))
 	if verdict.Primary == "unknown" || verdict.SamplesUsed == 0 {
 		doc.paragraph(verdict.Explanation, 8.5, 0.4)
 		return
 	}
 
-	primary := verdict.Primary
-	if primary == "none" {
-		primary = "No single bottleneck"
+	primary := i18n.Label(lang, "signal", verdict.Primary)
+	if verdict.Primary == "none" {
+		primary = i18n.T(lang, "report.bottleneck.noSingle", nil)
 	}
 	doc.text(primary, 12, true, 0.15, 0)
-	doc.text(fmt.Sprintf("Confidence: %s · based on %d seconds of samples",
-		verdict.Confidence, verdict.SamplesUsed), 8, false, 0.45, 0)
+	doc.text(i18n.T(lang, "report.bottleneck.confidence", i18n.Args(
+		"confidence", i18n.Label(lang, "confidence", verdict.Confidence),
+		"seconds", verdict.SamplesUsed)), 8, false, 0.45, 0)
 	doc.y -= 2
 	doc.paragraph(verdict.Explanation, 8.5, 0.35)
 	doc.y -= 2
 
+	unavailable := i18n.T(lang, "report.bottleneck.valueUnavailable", nil)
 	rows := make([][]string, 0, len(verdict.Signals))
 	for _, signal := range verdict.Signals {
-		value := "unavailable"
+		value := unavailable
 		if signal.Available {
-			value = fmt.Sprintf("%.0f %s", signal.Value, signal.Unit)
+			value = i18n.Fixed(signal.Value, 0) + " " + i18n.Label(lang, "unit", signal.Unit)
 		}
 		pressure := "—"
 		if signal.Available {
-			pressure = fmt.Sprintf("%.0f%%", signal.Pressure)
+			pressure = i18n.Fixed(signal.Pressure, 0) + "%"
 		}
-		rows = append(rows, []string{signal.Name, value, pressure, trim(signal.Detail, 70)})
+		rows = append(rows, []string{
+			i18n.Label(lang, "signal", signal.Name),
+			value,
+			pressure,
+			trim(signal.Detail, 70),
+		})
 	}
-	doc.table([]string{"Subsystem", "Measured", "Pressure", "Detail"},
-		rows, []float64{16, 20, 14, 50})
+	doc.table([]string{
+		i18n.T(lang, "report.bottleneck.col.subsystem", nil),
+		i18n.T(lang, "report.bottleneck.col.measured", nil),
+		i18n.T(lang, "report.bottleneck.col.pressure", nil),
+		i18n.T(lang, "report.bottleneck.col.detail", nil),
+	}, rows, []float64{16, 20, 14, 50})
 
 	if len(verdict.Advice) > 0 {
-		doc.subheading("How to improve it")
+		doc.subheading(i18n.T(lang, "report.bottleneck.adviceHeading", nil))
 		for _, advice := range verdict.Advice {
 			doc.bullet(advice)
 		}
 	}
 }
 
-func writeProcesses(doc *pdf, data Data) {
-	doc.heading("Top processes")
+func writeProcesses(doc *pdf, data Data, lang i18n.Lang) {
+	doc.heading(i18n.T(lang, "report.processes.heading", nil))
 
 	processes := append([]types.ProcessInfo(nil), data.Processes...)
 	sort.Slice(processes, func(i, j int) bool { return processes[i].CPU > processes[j].CPU })
@@ -329,46 +398,55 @@ func writeProcesses(doc *pdf, data Data) {
 	for _, process := range processes {
 		rows = append(rows, []string{
 			trim(process.Name, 30),
-			fmt.Sprintf("%d", process.PID),
-			fmt.Sprintf("%.1f%%", process.CPU),
-			fmt.Sprintf("%.1f MB", process.Memory),
-			fmt.Sprintf("%d", process.Threads),
-			fmt.Sprintf("%d", process.Handles),
-			process.Status,
+			i18n.Num(int(process.PID)),
+			i18n.Fixed(process.CPU, 1) + "%",
+			i18n.Fixed(process.Memory, 1) + " MB",
+			i18n.Num(int(process.Threads)),
+			i18n.Num(int(process.Handles)),
+			i18n.Label(lang, "status", process.Status),
 		})
 	}
 
-	doc.table([]string{"Process", "PID", "CPU", "Memory", "Threads", "Handles", "Status"},
-		rows, []float64{34, 10, 10, 14, 11, 11, 14})
+	doc.table([]string{
+		i18n.T(lang, "report.processes.col.process", nil),
+		i18n.T(lang, "report.processes.col.pid", nil),
+		i18n.T(lang, "report.processes.col.cpu", nil),
+		i18n.T(lang, "report.processes.col.memory", nil),
+		i18n.T(lang, "report.processes.col.threads", nil),
+		i18n.T(lang, "report.processes.col.handles", nil),
+		i18n.T(lang, "report.processes.col.status", nil),
+	}, rows, []float64{34, 10, 10, 14, 11, 11, 14})
 
-	doc.text(fmt.Sprintf("%d processes were running when this report was generated.",
-		len(data.Processes)), 8, false, 0.45, 0)
+	doc.text(i18n.T(lang, "report.processes.count",
+		i18n.Args("processes", len(data.Processes))), 8, false, 0.45, 0)
 }
 
-func writeThermal(doc *pdf, data Data) {
-	doc.heading("Thermal state")
+func writeThermal(doc *pdf, data Data, lang i18n.Lang) {
+	doc.heading(i18n.T(lang, "report.thermal.heading", nil))
 	thermal := data.Thermal
 
 	if !thermal.Available {
-		doc.paragraph("No temperature sensor responded on this device. Windows exposes "+
-			"temperatures through the ACPI thermal zone and vendor WMI classes; when neither "+
-			"is present there is nothing to read, and DroidScope does not estimate a value.",
-			8.5, 0.4)
+		doc.paragraph(i18n.T(lang, "report.thermal.noSensor", nil), 8.5, 0.4)
 	} else {
-		doc.paragraph(fmt.Sprintf("Thermal pressure: %s. %s", thermal.Pressure, thermal.Availability),
-			8.5, 0.4)
+		doc.paragraph(i18n.T(lang, "report.thermal.pressure", i18n.Args(
+			"pressure", i18n.Label(lang, "pressure", thermal.Pressure),
+			"availability", thermal.Availability)), 8.5, 0.4)
 
 		rows := make([][]string, 0, len(thermal.Sensors))
 		for _, sensor := range thermal.Sensors {
 			rows = append(rows, []string{
 				trim(sensor.Label, 34),
-				sensor.Kind,
-				fmt.Sprintf("%.1f %s", sensor.Value, sensor.Unit),
+				i18n.Label(lang, "kind", sensor.Kind),
+				i18n.Fixed(sensor.Value, 1) + " " + sensor.Unit,
 				trim(sensor.Source, 30),
 			})
 		}
-		doc.table([]string{"Sensor", "Kind", "Reading", "Source"},
-			rows, []float64{34, 14, 18, 34})
+		doc.table([]string{
+			i18n.T(lang, "report.thermal.col.sensor", nil),
+			i18n.T(lang, "report.thermal.col.kind", nil),
+			i18n.T(lang, "report.thermal.col.reading", nil),
+			i18n.T(lang, "report.thermal.col.source", nil),
+		}, rows, []float64{34, 14, 18, 34})
 
 		if thermal.ThrottleNote != "" {
 			doc.paragraph(thermal.ThrottleNote, 8, 0.4)
@@ -376,44 +454,65 @@ func writeThermal(doc *pdf, data Data) {
 	}
 
 	// The probe log is what proves the absence was checked rather than assumed.
-	doc.subheading("Sensor sources probed")
+	doc.subheading(i18n.T(lang, "report.thermal.probedHeading", nil))
+	unavailable := i18n.T(lang, "report.thermal.probeUnavailable", nil)
 	rows := make([][]string, 0, len(thermal.SourcesTried))
 	for _, attempt := range thermal.SourcesTried {
-		status := "not available"
+		status := unavailable
 		if attempt.OK {
-			status = fmt.Sprintf("%d reading(s)", attempt.Count)
+			status = i18n.T(lang, "report.thermal.probeReadings", i18n.Args("readings", attempt.Count))
 		}
 		rows = append(rows, []string{trim(attempt.Name, 40), status, trim(attempt.Message, 48)})
 	}
-	doc.table([]string{"Source", "Result", "Detail"}, rows, []float64{34, 18, 48})
+	doc.table([]string{
+		i18n.T(lang, "report.thermal.col.source", nil),
+		i18n.T(lang, "report.thermal.col.result", nil),
+		i18n.T(lang, "report.thermal.col.detail", nil),
+	}, rows, []float64{34, 18, 48})
 }
 
-func writeNetwork(doc *pdf, data Data) {
-	doc.heading("Network")
+func writeNetwork(doc *pdf, data Data, lang i18n.Lang) {
+	doc.heading(i18n.T(lang, "report.network.heading", nil))
 	network := data.Network
 
-	doc.kv("Active adapter", network.ActiveAdapter)
-	doc.kv("Download", fmt.Sprintf("%.2f MB/s", network.DownloadBps/(1024*1024)))
-	doc.kv("Upload", fmt.Sprintf("%.2f MB/s", network.UploadBps/(1024*1024)))
-	doc.kv("Received since boot", fmt.Sprintf("%.1f MB", float64(network.TotalRecv)/(1024*1024)))
-	doc.kv("Sent since boot", fmt.Sprintf("%.1f MB", float64(network.TotalSent)/(1024*1024)))
+	doc.kv(i18n.T(lang, "report.network.kv.activeAdapter", nil), network.ActiveAdapter)
+	doc.kv(i18n.T(lang, "report.network.kv.download", nil),
+		i18n.Fixed(network.DownloadBps/(1024*1024), 2)+" MB/s")
+	doc.kv(i18n.T(lang, "report.network.kv.upload", nil),
+		i18n.Fixed(network.UploadBps/(1024*1024), 2)+" MB/s")
+	doc.kv(i18n.T(lang, "report.network.kv.receivedSinceBoot", nil),
+		i18n.Fixed(float64(network.TotalRecv)/(1024*1024), 1)+" MB")
+	doc.kv(i18n.T(lang, "report.network.kv.sentSinceBoot", nil),
+		i18n.Fixed(float64(network.TotalSent)/(1024*1024), 1)+" MB")
 	if network.LatencyMs != nil {
 		source := network.LatencySource
 		if source == "" {
-			source = "ICMP echo"
+			source = i18n.T(lang, "report.network.latencySourceFallback", nil)
 		}
-		doc.kv("Latency", fmt.Sprintf("%.0f ms via %s", *network.LatencyMs, source))
+		// "Gateway <address>" is half our word, half data: translate the word
+		// and keep the address exactly as the network stack reported it.
+		if address, found := strings.CutPrefix(source, "Gateway "); found {
+			source = i18n.T(lang, "report.network.gatewaySource", i18n.Args("address", address))
+		}
+		doc.kv(i18n.T(lang, "report.network.kv.latency", nil),
+			i18n.T(lang, "report.network.latencyVia", i18n.Args(
+				"ms", i18n.Fixed(*network.LatencyMs, 0),
+				"source", source)))
 	} else {
-		doc.kv("Latency", "not measured")
+		doc.kv(i18n.T(lang, "report.network.kv.latency", nil),
+			i18n.T(lang, "report.network.kv.notMeasured", nil))
 	}
-	doc.kv("TCP endpoints", fmt.Sprintf("%d (%d established, %d listening)",
-		network.ConnectionCount, network.Established, network.Listening))
+	doc.kv(i18n.T(lang, "report.network.kv.tcpEndpoints", nil),
+		i18n.T(lang, "report.network.tcpEndpoints", i18n.Args(
+			"total", network.ConnectionCount,
+			"established", network.Established,
+			"listening", network.Listening)))
 
 	doc.y -= 2
 	doc.paragraph(network.PerProcessNote, 7.5, 0.5)
 
 	if len(network.Apps) > 0 {
-		doc.subheading("Processes holding sockets")
+		doc.subheading(i18n.T(lang, "report.network.socketsHeading", nil))
 		rows := make([][]string, 0, len(network.Apps))
 		for index, app := range network.Apps {
 			if index >= 12 {
@@ -421,17 +520,21 @@ func writeNetwork(doc *pdf, data Data) {
 			}
 			rows = append(rows, []string{
 				trim(app.Name, 30),
-				fmt.Sprintf("%d", app.PID),
-				fmt.Sprintf("%d", app.Conns),
-				fmt.Sprintf("%.0f%%", app.Share),
+				i18n.Num(int(app.PID)),
+				i18n.Num(app.Conns),
+				i18n.Fixed(app.Share, 0) + "%",
 			})
 		}
-		doc.table([]string{"Process", "PID", "Sockets", "Estimated share"},
-			rows, []float64{40, 14, 16, 30})
+		doc.table([]string{
+			i18n.T(lang, "report.network.col.process", nil),
+			i18n.T(lang, "report.network.col.pid", nil),
+			i18n.T(lang, "report.network.col.sockets", nil),
+			i18n.T(lang, "report.network.col.estimatedShare", nil),
+		}, rows, []float64{40, 14, 16, 30})
 	}
 
 	if len(network.Connections) > 0 {
-		doc.subheading("Established connections")
+		doc.subheading(i18n.T(lang, "report.network.connectionsHeading", nil))
 		rows := make([][]string, 0, 12)
 		shown := 0
 		for _, entry := range network.Connections {
@@ -440,30 +543,32 @@ func writeNetwork(doc *pdf, data Data) {
 			}
 			rows = append(rows, []string{
 				trim(entry.ProcessName, 24),
-				fmt.Sprintf("%s:%d", trim(entry.LocalAddr, 18), entry.LocalPort),
-				fmt.Sprintf("%s:%d", trim(entry.RemoteAddr, 18), entry.RemotePort),
+				trim(entry.LocalAddr, 18) + ":" + i18n.Num(int(entry.LocalPort)),
+				trim(entry.RemoteAddr, 18) + ":" + i18n.Num(int(entry.RemotePort)),
 			})
 			shown++
 		}
-		doc.table([]string{"Process", "Local", "Remote"}, rows, []float64{30, 35, 35})
+		doc.table([]string{
+			i18n.T(lang, "report.network.col.process", nil),
+			i18n.T(lang, "report.network.col.local", nil),
+			i18n.T(lang, "report.network.col.remote", nil),
+		}, rows, []float64{30, 35, 35})
 	}
 }
 
-func writeTimeline(doc *pdf, data Data) {
-	doc.heading("Performance history")
+func writeTimeline(doc *pdf, data Data, lang i18n.Lang) {
+	doc.heading(i18n.T(lang, "report.timeline.heading", nil))
 
 	if len(data.Timeline) == 0 {
-		doc.paragraph("No stored history is available yet. DroidScope records one sample "+
-			"per second into a local database and rolls it up hourly; the timeline fills "+
-			"in as the application runs.", 8.5, 0.4)
+		doc.paragraph(i18n.T(lang, "report.timeline.empty", nil), 8.5, 0.4)
 		return
 	}
 
 	points := data.Timeline
-	doc.paragraph(fmt.Sprintf("%d stored samples cover %s to %s.",
-		len(points),
-		time.Unix(points[0].At, 0).Format("2 Jan 15:04"),
-		time.Unix(points[len(points)-1].At, 0).Format("2 Jan 15:04")), 8, 0.45)
+	doc.paragraph(i18n.T(lang, "report.timeline.coverage", i18n.Args(
+		"samples", len(points),
+		"from", reportShortDate(lang, time.Unix(points[0].At, 0)),
+		"to", reportShortDate(lang, time.Unix(points[len(points)-1].At, 0)))), 8, 0.45)
 
 	// Summarise rather than dumping every row: min, average and max per metric.
 	type summary struct {
@@ -499,37 +604,45 @@ func writeTimeline(doc *pdf, data Data) {
 	}
 
 	summaries := []summary{
-		build("CPU", "%", func(p types.TimelinePoint) (float64, bool) { return p.CPU, true }),
-		build("Memory", "%", func(p types.TimelinePoint) (float64, bool) { return p.Memory, true }),
-		build("Disk busy", "%", func(p types.TimelinePoint) (float64, bool) { return p.Disk, true }),
-		build("Network", "MB/s", func(p types.TimelinePoint) (float64, bool) { return p.Network, true }),
-		build("CPU temperature", "°C", func(p types.TimelinePoint) (float64, bool) {
-			if p.CPUTemp == nil {
-				return 0, false
-			}
-			return *p.CPUTemp, true
-		}),
+		build(i18n.T(lang, "report.timeline.metric.cpu", nil), "%",
+			func(p types.TimelinePoint) (float64, bool) { return p.CPU, true }),
+		build(i18n.T(lang, "report.timeline.metric.memory", nil), "%",
+			func(p types.TimelinePoint) (float64, bool) { return p.Memory, true }),
+		build(i18n.T(lang, "report.timeline.metric.diskBusy", nil), "%",
+			func(p types.TimelinePoint) (float64, bool) { return p.Disk, true }),
+		build(i18n.T(lang, "report.timeline.metric.network", nil), "MB/s",
+			func(p types.TimelinePoint) (float64, bool) { return p.Network, true }),
+		build(i18n.T(lang, "report.timeline.metric.cpuTemperature", nil), "°C",
+			func(p types.TimelinePoint) (float64, bool) {
+				if p.CPUTemp == nil {
+					return 0, false
+				}
+				return *p.CPUTemp, true
+			}),
 	}
 
 	rows := make([][]string, 0, len(summaries))
 	for _, item := range summaries {
 		rows = append(rows, []string{
 			item.label,
-			fmt.Sprintf("%.1f %s", item.min, item.unit),
-			fmt.Sprintf("%.1f %s", item.avg, item.unit),
-			fmt.Sprintf("%.1f %s", item.max, item.unit),
+			i18n.Fixed(item.min, 1) + " " + item.unit,
+			i18n.Fixed(item.avg, 1) + " " + item.unit,
+			i18n.Fixed(item.max, 1) + " " + item.unit,
 		})
 	}
-	doc.table([]string{"Metric", "Minimum", "Average", "Maximum"},
-		rows, []float64{34, 22, 22, 22})
+	doc.table([]string{
+		i18n.T(lang, "report.timeline.col.metric", nil),
+		i18n.T(lang, "report.timeline.col.minimum", nil),
+		i18n.T(lang, "report.timeline.col.average", nil),
+		i18n.T(lang, "report.timeline.col.maximum", nil),
+	}, rows, []float64{34, 22, 22, 22})
 }
 
-func writeApps(doc *pdf, data Data) {
-	doc.heading("Application fingerprints")
+func writeApps(doc *pdf, data Data, lang i18n.Lang) {
+	doc.heading(i18n.T(lang, "report.apps.heading", nil))
 
 	if len(data.Apps) == 0 {
-		doc.paragraph("No application profiles have been recorded yet. DroidScope samples "+
-			"the process table every two minutes to build these profiles.", 8.5, 0.4)
+		doc.paragraph(i18n.T(lang, "report.apps.empty", nil), 8.5, 0.4)
 		return
 	}
 
@@ -543,25 +656,35 @@ func writeApps(doc *pdf, data Data) {
 	for _, app := range apps {
 		rows = append(rows, []string{
 			trim(app.Name, 26),
-			app.Category,
-			fmt.Sprintf("%.0f%%", app.CPUAvg),
-			fmt.Sprintf("%.0f%%", app.CPUPeak),
-			fmt.Sprintf("%.0f MB", app.MemAvg),
-			fmt.Sprintf("%.0f MB", app.MemPeak),
-			app.Trend,
+			i18n.Label(lang, "category", app.Category),
+			i18n.Fixed(app.CPUAvg, 0) + "%",
+			i18n.Fixed(app.CPUPeak, 0) + "%",
+			i18n.Fixed(app.MemAvg, 0) + " MB",
+			i18n.Fixed(app.MemPeak, 0) + " MB",
+			i18n.Label(lang, "trend", app.Trend),
 		})
 	}
-	doc.table([]string{"Application", "Role", "CPU avg", "CPU peak", "Mem avg", "Mem peak", "Trend"},
-		rows, []float64{28, 16, 11, 12, 11, 12, 10})
+	doc.table([]string{
+		i18n.T(lang, "report.apps.col.application", nil),
+		i18n.T(lang, "report.apps.col.role", nil),
+		i18n.T(lang, "report.apps.col.cpuAvg", nil),
+		i18n.T(lang, "report.apps.col.cpuPeak", nil),
+		i18n.T(lang, "report.apps.col.memAvg", nil),
+		i18n.T(lang, "report.apps.col.memPeak", nil),
+		i18n.T(lang, "report.apps.col.trend", nil),
+	}, rows, []float64{28, 16, 11, 12, 11, 12, 10})
 
 	if len(data.Leaks.Suspects) > 0 {
-		doc.subheading("Possible memory growth")
+		doc.subheading(i18n.T(lang, "report.apps.leakHeading", nil))
 		for _, suspect := range data.Leaks.Suspects {
 			if suspect.Confidence == "low" {
 				continue
 			}
-			doc.text(fmt.Sprintf("%s: +%.0f MB over %.0f minutes (confidence %s)",
-				suspect.Name, suspect.GrowthMB, suspect.DurationMin, suspect.Confidence),
+			doc.text(i18n.T(lang, "report.apps.leakLine", i18n.Args(
+				"name", suspect.Name,
+				"mb", i18n.Fixed(suspect.GrowthMB, 0),
+				"minutes", i18n.Fixed(suspect.DurationMin, 0),
+				"confidence", i18n.Label(lang, "confidence", suspect.Confidence))),
 				8, false, 0.25, 0)
 			for _, evidence := range suspect.Evidence {
 				for _, line := range wrap("- "+evidence, 7.5, contentWidth-10) {
@@ -571,117 +694,135 @@ func writeApps(doc *pdf, data Data) {
 			doc.y -= 2
 		}
 	} else {
-		doc.paragraph("No process showed the steady, unreleased memory growth that "+
-			"indicates a leak.", 8, 0.45)
+		doc.paragraph(i18n.T(lang, "report.apps.noLeak", nil), 8, 0.45)
 	}
 }
 
-func writeHardware(doc *pdf, data Data) {
-	doc.heading("Hardware and operating system")
+func writeHardware(doc *pdf, data Data, lang i18n.Lang) {
+	doc.heading(i18n.T(lang, "report.hardware.heading", nil))
 
 	system := data.Overview.System
-	doc.kv("Hostname", system.Hostname)
-	doc.kv("Operating system", system.OSName)
-	doc.kv("Version", system.OSVersion)
-	doc.kv("Build", system.OSBuild)
-	doc.kv("Architecture", system.Architecture)
-	doc.kv("Manufacturer", system.Manufacturer)
-	doc.kv("Model", system.Model)
-	doc.kv("Motherboard", system.Motherboard)
-	if system.BIOS != "" && system.BIOSDate != "" {
-		doc.kv("BIOS", fmt.Sprintf("%s (%s)", system.BIOS, system.BIOSDate))
-	} else if system.BIOS != "" {
-		doc.kv("BIOS", system.BIOS)
-	} else {
-		doc.kv("BIOS", "")
+	doc.kv(i18n.T(lang, "report.hardware.kv.hostname", nil), system.Hostname)
+	doc.kv(i18n.T(lang, "report.hardware.kv.operatingSystem", nil), system.OSName)
+	doc.kv(i18n.T(lang, "report.hardware.kv.version", nil), system.OSVersion)
+	doc.kv(i18n.T(lang, "report.hardware.kv.build", nil), system.OSBuild)
+	doc.kv(i18n.T(lang, "report.hardware.kv.architecture", nil), system.Architecture)
+	doc.kv(i18n.T(lang, "report.hardware.kv.manufacturer", nil), system.Manufacturer)
+	doc.kv(i18n.T(lang, "report.hardware.kv.model", nil), system.Model)
+	doc.kv(i18n.T(lang, "report.hardware.kv.motherboard", nil), system.Motherboard)
+	bios := i18n.T(lang, "report.hardware.kv.bios", nil)
+	switch {
+	case system.BIOS != "" && system.BIOSDate != "":
+		doc.kv(bios, system.BIOS+" ("+system.BIOSDate+")")
+	case system.BIOS != "":
+		doc.kv(bios, system.BIOS)
+	default:
+		doc.kv(bios, "")
 	}
-	doc.kv("Secure Boot", data.Hardware.SecureBoot)
-	doc.kv("Virtualisation", data.Hardware.Hypervisor)
-	doc.kv("Uptime", formatUptime(system.UptimeSec))
+	doc.kv(i18n.T(lang, "report.hardware.kv.secureBoot", nil), data.Hardware.SecureBoot)
+	doc.kv(i18n.T(lang, "report.hardware.kv.virtualisation", nil), data.Hardware.Hypervisor)
+	doc.kv(i18n.T(lang, "report.hardware.kv.uptime", nil), formatUptime(lang, system.UptimeSec))
 
 	cpu := data.Overview.CPU
 	doc.y -= 2
-	doc.subheading("Processor")
-	doc.kv("Model", cpu.Model)
-	doc.kv("Vendor", cpu.Vendor)
-	doc.kv("Cores / threads", fmt.Sprintf("%d / %d", cpu.Cores, cpu.Threads))
-	doc.kv("Base clock", fmt.Sprintf("%.0f MHz", cpu.BaseMHz))
-	doc.kv("Current clock", fmt.Sprintf("%.0f MHz", cpu.CurrentMHz))
-	doc.kv("L2 / L3 cache", fmt.Sprintf("%d KB / %d KB", cpu.L2KB, cpu.L3KB))
-	doc.kv("Socket", cpu.Socket)
+	doc.subheading(i18n.T(lang, "report.hardware.subheading.processor", nil))
+	doc.kv(i18n.T(lang, "report.hardware.kv.model", nil), cpu.Model)
+	doc.kv(i18n.T(lang, "report.hardware.kv.vendor", nil), cpu.Vendor)
+	doc.kv(i18n.T(lang, "report.hardware.kv.coresThreads", nil),
+		i18n.Num(cpu.Cores)+" / "+i18n.Num(cpu.Threads))
+	doc.kv(i18n.T(lang, "report.hardware.kv.baseClock", nil),
+		i18n.Fixed(cpu.BaseMHz, 0)+" MHz")
+	doc.kv(i18n.T(lang, "report.hardware.kv.currentClock", nil),
+		i18n.Fixed(cpu.CurrentMHz, 0)+" MHz")
+	doc.kv(i18n.T(lang, "report.hardware.kv.cache", nil),
+		i18n.Num(cpu.L2KB)+" KB / "+i18n.Num(cpu.L3KB)+" KB")
+	doc.kv(i18n.T(lang, "report.hardware.kv.socket", nil), cpu.Socket)
 
 	memory := data.Overview.Memory
 	doc.y -= 2
-	doc.subheading("Memory")
-	doc.kv("Installed (usable)", fmt.Sprintf("%.1f GB", float64(memory.Total)/(1024*1024*1024)))
-	doc.kv("In use", fmt.Sprintf("%.1f GB (%.1f%%)",
-		float64(memory.Used)/(1024*1024*1024), memory.UsedPercent))
+	doc.subheading(i18n.T(lang, "report.hardware.subheading.memory", nil))
+	doc.kv(i18n.T(lang, "report.hardware.kv.installed", nil),
+		i18n.Fixed(float64(memory.Total)/(1024*1024*1024), 1)+" GB")
+	doc.kv(i18n.T(lang, "report.hardware.kv.inUse", nil),
+		i18n.Fixed(float64(memory.Used)/(1024*1024*1024), 1)+" GB ("+
+			i18n.Fixed(memory.UsedPercent, 1)+"%)")
 
 	// Type and slot count come from SMBIOS, which laptops often leave blank.
 	// Printing "0 MT/s" would read as a measured zero rather than a gap.
 	if memory.MemoryType != "" && memory.SpeedMTs > 0 {
-		doc.kv("Type / speed", fmt.Sprintf("%s / %d MT/s", memory.MemoryType, memory.SpeedMTs))
+		doc.kv(i18n.T(lang, "report.hardware.kv.typeSpeed", nil),
+			memory.MemoryType+" / "+i18n.Num(memory.SpeedMTs)+" MT/s")
 	} else if memory.SpeedMTs > 0 {
-		doc.kv("Speed", fmt.Sprintf("%d MT/s", memory.SpeedMTs))
+		doc.kv(i18n.T(lang, "report.hardware.kv.speed", nil),
+			i18n.Num(memory.SpeedMTs)+" MT/s")
 	} else {
-		doc.kv("Type / speed", "")
+		doc.kv(i18n.T(lang, "report.hardware.kv.typeSpeed", nil), "")
 	}
 
 	if memory.SlotsTotal > 0 {
-		doc.kv("Slots used", fmt.Sprintf("%d of %d", memory.SlotsUsed, memory.SlotsTotal))
+		doc.kv(i18n.T(lang, "report.hardware.kv.slotsUsed", nil),
+			i18n.T(lang, "report.hardware.memory.slotsUsed", i18n.Args(
+				"used", memory.SlotsUsed,
+				"total", memory.SlotsTotal)))
 	} else {
-		doc.kv("Slots used", "")
+		doc.kv(i18n.T(lang, "report.hardware.kv.slotsUsed", nil), "")
 	}
 
 	for _, module := range memory.Modules {
 		doc.kv("  "+module.Slot,
-			fmt.Sprintf("%.0f GB %s %s", module.CapacityGB, module.Manufacturer, module.PartNumber))
+			i18n.Fixed(module.CapacityGB, 0)+" GB "+module.Manufacturer+" "+module.PartNumber)
 	}
 
 	doc.y -= 2
-	doc.subheading("Storage")
+	doc.subheading(i18n.T(lang, "report.hardware.subheading.storage", nil))
 	rows := make([][]string, 0, len(data.Overview.Storage.Drives))
 	for _, drive := range data.Overview.Storage.Drives {
 		rows = append(rows, []string{
 			drive.Mount,
 			trim(drive.Name, 22),
-			fmt.Sprintf("%.1f GB", drive.Total),
-			fmt.Sprintf("%.1f GB", drive.Used),
-			fmt.Sprintf("%.0f%%", drive.Used/drive.Total*100),
+			i18n.Fixed(drive.Total, 1) + " GB",
+			i18n.Fixed(drive.Used, 1) + " GB",
+			i18n.Fixed(drive.Used/drive.Total*100, 0) + "%",
 			drive.Type,
-			drive.Health,
+			i18n.Label(lang, "health", drive.Health),
 		})
 	}
-	doc.table([]string{"Volume", "Label", "Total", "Used", "Full", "Type", "Health"},
-		rows, []float64{10, 28, 13, 13, 9, 15, 12})
+	doc.table([]string{
+		i18n.T(lang, "report.hardware.col.volume", nil),
+		i18n.T(lang, "report.hardware.col.label", nil),
+		i18n.T(lang, "report.hardware.col.total", nil),
+		i18n.T(lang, "report.hardware.col.used", nil),
+		i18n.T(lang, "report.hardware.col.full", nil),
+		i18n.T(lang, "report.hardware.col.type", nil),
+		i18n.T(lang, "report.hardware.col.health", nil),
+	}, rows, []float64{10, 28, 13, 13, 9, 15, 12})
 
 	if len(system.GPU) > 0 {
 		doc.y -= 2
-		doc.subheading("Graphics")
+		doc.subheading(i18n.T(lang, "report.hardware.subheading.graphics", nil))
 		for _, gpu := range system.GPU {
-			doc.kv("Adapter", gpu)
+			doc.kv(i18n.T(lang, "report.hardware.kv.adapter", nil), gpu)
 		}
 	}
 }
 
-func writeProvenance(doc *pdf, data Data) {
-	doc.heading("Data provenance and privacy")
+func writeProvenance(doc *pdf, data Data, lang i18n.Lang) {
+	doc.heading(i18n.T(lang, "report.provenance.heading", nil))
 
-	doc.paragraph("Every value in this report was measured on this machine at the time "+
-		"shown on the cover. DroidScope has no cloud component, no account system and no "+
-		"telemetry. It makes no outbound network connections except the optional ICMP echo "+
-		"to your own gateway, which is used to measure local latency.", 8.5, 0.35)
+	doc.paragraph(i18n.T(lang, "report.provenance.note", nil), 8.5, 0.35)
 
 	doc.y -= 2
-	doc.kv("Primary sources", "Windows performance counters (PDH), WMI, kernel process table")
-	doc.kv("History database", data.StorePath)
-	doc.kv("Database size", formatBytes(data.StoreSize))
-	doc.kv("Stored samples", fmt.Sprintf("%d", data.SampleCount))
-	doc.kv("Report generated", data.Generated.Format("2 January 2006 at 15:04:05"))
+	doc.kv(i18n.T(lang, "report.provenance.kv.primarySources", nil),
+		i18n.T(lang, "report.provenance.primarySourcesValue", nil))
+	doc.kv(i18n.T(lang, "report.provenance.kv.historyDatabase", nil), data.StorePath)
+	doc.kv(i18n.T(lang, "report.provenance.kv.databaseSize", nil), formatBytes(lang, data.StoreSize))
+	doc.kv(i18n.T(lang, "report.provenance.kv.storedSamples", nil), i18n.Int64(data.SampleCount))
+	doc.kv(i18n.T(lang, "report.provenance.kv.reportGenerated", nil),
+		reportDateTime(lang, data.Generated))
 
 	if len(data.Overview.Errors) > 0 {
 		doc.y -= 2
-		doc.subheading("Data sources that reported a problem")
+		doc.subheading(i18n.T(lang, "report.provenance.problemSourcesHeading", nil))
 		for _, message := range data.Overview.Errors {
 			doc.bullet(message)
 		}
@@ -689,7 +830,7 @@ func writeProvenance(doc *pdf, data Data) {
 
 	doc.y -= 6
 	doc.rule(0.5, 0.7)
-	doc.text("Generated by DroidScope · No cloud. No account. No tracking.", 8, false, 0.5, 0)
+	doc.text(i18n.T(lang, "report.provenance.footer", nil), 8, false, 0.5, 0)
 }
 
 // bullet draws one bulleted line, wrapping as needed.
@@ -704,31 +845,37 @@ func (d *pdf) bullet(value string) {
 	}
 }
 
-func formatUptime(seconds uint64) string {
+func formatUptime(lang i18n.Lang, seconds uint64) string {
 	days := seconds / 86400
 	hours := (seconds % 86400) / 3600
 	minutes := (seconds % 3600) / 60
 
 	switch {
 	case days > 0:
-		return fmt.Sprintf("%d days, %d hours, %d minutes", days, hours, minutes)
+		return i18n.T(lang, "report.uptime.daysHoursMinutes", i18n.Args(
+			"days", i18n.Fixed(float64(days), 0),
+			"hours", i18n.Fixed(float64(hours), 0),
+			"minutes", i18n.Fixed(float64(minutes), 0)))
 	case hours > 0:
-		return fmt.Sprintf("%d hours, %d minutes", hours, minutes)
+		return i18n.T(lang, "report.uptime.hoursMinutes", i18n.Args(
+			"hours", i18n.Fixed(float64(hours), 0),
+			"minutes", i18n.Fixed(float64(minutes), 0)))
 	default:
-		return fmt.Sprintf("%d minutes", minutes)
+		return i18n.T(lang, "report.uptime.minutes", i18n.Args(
+			"minutes", i18n.Fixed(float64(minutes), 0)))
 	}
 }
 
-func formatBytes(bytes int64) string {
+func formatBytes(lang i18n.Lang, bytes int64) string {
 	switch {
 	case bytes >= 1024*1024*1024:
-		return fmt.Sprintf("%.2f GB", float64(bytes)/(1024*1024*1024))
+		return i18n.Fixed(float64(bytes)/(1024*1024*1024), 2) + " GB"
 	case bytes >= 1024*1024:
-		return fmt.Sprintf("%.1f MB", float64(bytes)/(1024*1024))
+		return i18n.Fixed(float64(bytes)/(1024*1024), 1) + " MB"
 	case bytes >= 1024:
-		return fmt.Sprintf("%.1f KB", float64(bytes)/1024)
+		return i18n.Fixed(float64(bytes)/1024, 1) + " KB"
 	default:
-		return fmt.Sprintf("%d bytes", bytes)
+		return i18n.T(lang, "report.bytes", i18n.Args("bytes", i18n.Int64(bytes)))
 	}
 }
 

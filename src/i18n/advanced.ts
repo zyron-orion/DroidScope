@@ -455,6 +455,25 @@ export const advancedEn: Record<string, string> = {
   'adv.apps.category.security': 'Security',
   'adv.apps.category.windows': 'Windows',
   'adv.apps.category.application': 'Application',
+
+  // TCP connection states, as the kernel names them. The value stays an
+  // identifier in the payload; the label is translated for display.
+  'adv.network.state.established': 'Established',
+  'adv.network.state.listen': 'Listening',
+  'adv.network.state.synSent': 'Syn sent',
+  'adv.network.state.synRecv': 'Syn received',
+  'adv.network.state.finWait1': 'Fin wait 1',
+  'adv.network.state.finWait2': 'Fin wait 2',
+  'adv.network.state.timeWait': 'Time wait',
+  'adv.network.state.closeWait': 'Close wait',
+  'adv.network.state.lastAck': 'Last ack',
+  'adv.network.state.closing': 'Closing',
+  'adv.network.state.closed': 'Closed',
+  'adv.network.state.deleteTcb': 'Cleaned up',
+  'adv.network.state.unknown': 'Unknown',
+
+  'adv.network.viaGateway': 'Gateway {address}',
+  'adv.network.unreachable': 'Unreachable',
 }
 
 export const advancedFa: Record<string, string> = {
@@ -899,4 +918,22 @@ export const advancedFa: Record<string, string> = {
   'adv.apps.category.security': 'امنیت',
   'adv.apps.category.windows': 'ویندوز',
   'adv.apps.category.application': 'برنامه',
+
+  // حالت‌های اتصال TCP؛ خود مقدار شناسه می‌ماند و برچسب ترجمه می‌شود.
+  'adv.network.state.established': 'برقرار',
+  'adv.network.state.listen': 'در حال شنود',
+  'adv.network.state.synSent': 'همگام‌سازی ارسالی',
+  'adv.network.state.synRecv': 'همگام‌سازی دریافتی',
+  'adv.network.state.finWait1': 'انتظار پایان 1',
+  'adv.network.state.finWait2': 'انتظار پایان 2',
+  'adv.network.state.timeWait': 'انتظار زمانی',
+  'adv.network.state.closeWait': 'انتظار بستن',
+  'adv.network.state.lastAck': 'آخرین تأیید',
+  'adv.network.state.closing': 'در حال بستن',
+  'adv.network.state.closed': 'بسته',
+  'adv.network.state.deleteTcb': 'آزادشده',
+  'adv.network.state.unknown': 'نامشخص',
+
+  'adv.network.viaGateway': 'دروازه {address}',
+  'adv.network.unreachable': 'در دسترس نیست',
 }

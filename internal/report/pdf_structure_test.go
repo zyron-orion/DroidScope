@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"droidscope/internal/i18n"
 )
 
 // pdfObject is one parsed indirect object.
@@ -114,7 +116,7 @@ func parsePDF(t *testing.T, content []byte) map[int]pdfObject {
 
 func TestPDFStructureIsValid(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "structure.pdf")
-	if _, err := Generate(fixture(), DefaultOptions(), path); err != nil {
+	if _, err := Generate(fixture(), DefaultOptions(), path, i18n.EN); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 
@@ -238,7 +240,7 @@ func TestPDFStructureIsValid(t *testing.T) {
 // readers render nothing at all.
 func TestPDFContentStreamsAreBalanced(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "balanced.pdf")
-	if _, err := Generate(fixture(), DefaultOptions(), path); err != nil {
+	if _, err := Generate(fixture(), DefaultOptions(), path, i18n.EN); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
 
