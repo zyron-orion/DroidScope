@@ -61,12 +61,23 @@ Also available: [Health breakdown](docs/screenshots/en-health.png) ·
 
 ## Quick start
 
-Download `DroidScope.exe` from [Releases](../../releases) and run it. That is the
-whole installation.
+Two builds are attached to every [release](../../releases):
 
-Requirements: Windows 10 (1809 or newer) or Windows 11, 64-bit, with the
-Microsoft Edge WebView2 runtime. WebView2 ships with Windows 11 and with current
-Windows 10 updates.
+- **Portable** — `DroidScope.exe`. Run it; nothing is installed.
+- **Installer** — `DroidScope-0.4.1-Windows10-11-x64-Setup.exe`. Installs per user
+  (no administrator prompt), adds Start Menu shortcuts and an uninstaller under
+  `%LOCALAPPDATA%\DroidScope`.
+
+Requirements: Windows 10 (1809 or newer) or Windows 11, 64-bit, with the Microsoft
+Edge WebView2 runtime. WebView2 ships with Windows 11 and with current Windows 10
+updates; the installer offers the download page if it is missing.
+
+The binaries are not code-signed, so Windows SmartScreen may show **"Windows
+Protected your PC"** on first launch: choose **More info → Run anyway**. They are
+built by GitHub Actions from this repository, and each release links its build.
+
+Uninstalling removes the per-user folder, including the SQLite history inside it.
+Copy `%LOCALAPPDATA%\DroidScope\droidscope.db` first if you want to keep the data.
 
 To build it yourself, see [Build it](#build-it).
 
@@ -88,10 +99,12 @@ so the sidebar stays short without hiding anything.
 | **System Detective** | Diagnosis · Bottleneck |
 | **Performance History** | Stored history and summary |
 | **App Intelligence** | Application profiles · Leak watcher |
-| **Hardware & Thermal** | Thermal · Hardware |
+| **Hardware & Thermal** | Thermal · Hardware · Drivers |
 | **Network Detective** | Analysis · Traffic & adapter |
 | **Performance Profiles** | The four profiles |
 | **Diagnostic Center** | Report · System information |
+| **Storage Analyzer** | Folder scan, treemap, large files, suggestions |
+| **Automation** | Threshold rules and the alert history |
 
 The current tab is part of the URL (`#/overview/cpu`), so a view can be linked to
 and survives a reload. Routes from earlier versions still work: `#/cpu` opens
